@@ -21,10 +21,11 @@ jobs:
             gettext-base iproute2 nftables python3-yaml shellcheck
 
       - name: Syntax
-        run: bash -n vps-setup.sh scripts/*.sh tests/*.sh
+        run: |
+          for file in *.sh scripts/*.sh tests/*.sh; do bash -n "$file"; done
 
       - name: ShellCheck
-        run: shellcheck -x --severity=warning vps-setup.sh scripts/*.sh tests/*.sh
+        run: shellcheck -x --severity=warning *.sh scripts/*.sh tests/*.sh
 
       - name: Template smoke
         run: bash tests/smoke.sh
@@ -39,3 +40,6 @@ jobs:
 
       - name: Firewall network namespace integration
         run: sudo bash tests/firewall-netns.sh
+
+      - name: CSQTT 2.5.0 coexistence and Docker forwarding
+        run: sudo env CSQTT25_TEST_EPHEMERAL=1 bash tests/csqtt25-docker.sh

@@ -8,6 +8,7 @@ KEYRING="/etc/apt/keyrings/xanmod-archive-keyring.gpg"
 SOURCE_FILE="/etc/apt/sources.list.d/xanmod-release.sources"
 XANMOD_FP="D38D7D1DA1349567ADED882D86F7D09EE734E623"
 XANMOD_BRANCH="${HVS_XANMOD_BRANCH:-lts}"
+XANMOD_REPO_URL="${HVS_XANMOD_REPO_URL:-https://deb.xanmod.org}"
 XANMOD_PACKAGE="${HVS_XANMOD_PACKAGE:-}"
 INSTALL_DKMS_TOOLS="${HVS_XANMOD_DKMS_TOOLS:-0}"
 
@@ -136,9 +137,27 @@ preflight() {
   normalize_repo_selection "$code"
 }
 
+normalize_repo_url() {
+  local LC_ALL=C
+  local label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
+  local host="$label(\.$label)*|\[[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*\]"
+  local path='(/([A-Za-z0-9._~+/:@,=-]|%[[:xdigit:]]{2})*)?'
+  local pattern="^https://($host)(:([0-9]{1,5}))?$path$"
+  [[ "$XANMOD_REPO_URL" =~ $pattern ]] || die "HVS_XANMOD_REPO_URL must be an HTTPS repository URL"
+  local port="${BASH_REMATCH[6]:-443}"
+  (( 10#$port >= 1 && 10#$port <= 65535 )) || die "Invalid port in HVS_XANMOD_REPO_URL"
+
+  while [[ "$XANMOD_REPO_URL" == */ ]]; do
+    XANMOD_REPO_URL="${XANMOD_REPO_URL%/}"
+  done
+}
+
 install_dependencies() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
+  # On repeat installs, refresh APT only after replacing the previous mirror.
+  if [[ ! -f "$SOURCE_FILE" ]]; then
+    apt-get update -qq
+  fi
   apt-get install -y -qq --no-install-recommends ca-certificates curl gnupg apt-transport-https >/dev/null
 }
 
@@ -189,13 +208,13 @@ write_source() {
   suite="$(xanmod_suite "$code")"
   cat > "$SOURCE_FILE" <<EOF
 Types: deb
-URIs: https://deb.xanmod.org
+URIs: $XANMOD_REPO_URL
 Suites: $suite
 Components: main
 Architectures: amd64
 Signed-By: $KEYRING
 EOF
-  ok "XanMod APT source written for $suite"
+  ok "XanMod APT source written for $suite ($XANMOD_REPO_URL)"
 }
 
 resolve_package() {
@@ -232,6 +251,7 @@ probe() {
 install_xanmod() {
   require_root
   preflight
+  normalize_repo_url
   [[ "$INSTALL_DKMS_TOOLS" =~ ^[01]$ ]] || die "HVS_XANMOD_DKMS_TOOLS must be 0 or 1"
 
   if uname -r | grep -qi xanmod; then
@@ -313,6 +333,7 @@ Usage: sudo bash scripts/xanmod.sh [probe|install|status|remove]
 
 Defaults:
   HVS_XANMOD_BRANCH=lts
+  HVS_XANMOD_REPO_URL=https://deb.xanmod.org
   HVS_XANMOD_DKMS_TOOLS=0
 
 Advanced:

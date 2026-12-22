@@ -65,12 +65,19 @@ state_value() {
   awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "$file" 2>/dev/null
 }
 
-WDTT_PORT="${HVS_WDTT_PORT:-$(state_value wdtt_port "$INSTALL_STATE")}"
-CSQTT_PEER_PORT="${HVS_CSQTT_PEER_PORT:-$(state_value csqtt_peer_port "$INSTALL_STATE")}"
-CSQTT_WEB_PORT="${HVS_CSQTT_WEB_PORT:-$(state_value csqtt_web_port "$INSTALL_STATE")}"
-WDTT_PORT="${WDTT_PORT:-56000}"
-CSQTT_PEER_PORT="${CSQTT_PEER_PORT:-46000}"
-CSQTT_WEB_PORT="${CSQTT_WEB_PORT:-46002}"
+# shellcheck source=scripts/stack-ports.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/stack-ports.sh"
+STACK_PORTS_OK=1
+load_stack_ports "$(state_value ssh_port "$STATE_DIR/firewall.state")" || STACK_PORTS_OK=0
+
+csqtt25_peer_published() {
+  [[ "$(docker port csqtt25 "$CSQTT25_PEER_PORT/udp" 2>/dev/null)" == "0.0.0.0:$CSQTT25_PEER_PORT" ]]
+}
+
+csqtt25_panel_local() {
+  [[ "$(docker port csqtt25 "$CSQTT25_WEB_PORT/tcp" 2>/dev/null)" == "127.0.0.1:$CSQTT25_WEB_PORT" ]] &&
+    ! port_has_non_loopback_listener tcp "$CSQTT25_WEB_PORT"
+}
 
 sysctl_value() {
   sysctl -n "$1" 2>/dev/null || true
@@ -90,10 +97,12 @@ xanmod_active() {
   uname -r | grep -qi xanmod
 }
 
+firewall_whitelist_active() {
+  [[ "$FIREWALL_RULES" == *'comment "hysteria-whitelist"'* ]]
+}
+
 firewall_scanner_logging_active() {
-  have_cmd nft || return 2
-  nft list table inet "$FIREWALL_TABLE" 2>/dev/null \
-    | grep -F "$FIREWALL_SCANNER_LOG_TAG" >/dev/null
+  [[ "$FIREWALL_RULES" == *"$FIREWALL_SCANNER_LOG_TAG"* ]]
 }
 
 firewall_safety_active() {
@@ -258,6 +267,23 @@ check_docker() {
     status_line FAIL "container csqtt is not running"
   fi
 
+  if (( ! STACK_PORTS_OK )); then
+    status_line FAIL "Invalid or conflicting stack ports"
+  elif ! container_running csqtt25; then
+    status_line FAIL "container csqtt25 is not running"
+  else
+    if csqtt25_peer_published; then
+      status_line OK "CSQTT 2.5.0 publishes $CSQTT25_PEER_PORT/udp over IPv4"
+    else
+      status_line FAIL "Missing CSQTT 2.5.0 peer publication"
+    fi
+    if csqtt25_panel_local; then
+      status_line OK "CSQTT 2.5.0 panel is local on 127.0.0.1:$CSQTT25_WEB_PORT"
+    else
+      status_line FAIL "CSQTT 2.5.0 panel publication is missing or not loopback-only"
+    fi
+  fi
+
   version="$(hysteria_version)"
   [[ -n "$version" ]] && status_line INFO "$version"
 }
@@ -377,13 +403,20 @@ check_firewall() {
   [[ "$JSON" == "0" ]] && echo "Firewall"
   expected="$(state_value firewall_enabled "$INSTALL_STATE")"
 
-  have_cmd nft && nft list table inet "$FIREWALL_TABLE" >/dev/null 2>&1 && firewall_active=1
+  [[ -n "$FIREWALL_RULES" ]] && firewall_active=1
   service_enabled "$FIREWALL_SERVICE" && firewall_enabled=1
 
   if ! have_cmd nft; then
     status_line WARN "nft command is missing; firewall table cannot be inspected"
   elif ((firewall_active)); then
     status_line OK "nft table inet $FIREWALL_TABLE is active"
+    if firewall_whitelist_active; then
+      status_line INFO "Hysteria UDP 443 accepts only whitelist sources. TCP ports have separate rules."
+    elif [[ "$FIREWALL_RULES" == *'saddr @whitelist_v4 accept'* ]]; then
+      status_line WARN "Legacy trusted-IP rules. Run firewall.sh apply with the desired HVS_WHITELIST."
+    else
+      status_line INFO "Hysteria UDP 443 source whitelist is disabled"
+    fi
     if nft list set inet "$FIREWALL_TABLE" "$FIREWALL_BLOCKLIST_SET" >/dev/null 2>&1; then
       status_line OK "scanner IPv4 blocklist is active"
     else
@@ -509,13 +542,18 @@ emit_json() {
   printf '"mtproto_running":%s,' "$(bool_command container_running mtproto-proxy)"
   printf '"mtproto_caddy_running":%s,' "$(bool_command container_running mtproto-mask-caddy)"
   printf '"wdtt_running":%s,' "$(bool_command container_running wdtt)"
+  printf '"stack_ports_valid":%s,' "$(bool_command test "$STACK_PORTS_OK" = 1)"
+  printf '"csqtt25_running":%s,' "$(bool_command container_running csqtt25)"
+  printf '"csqtt25_udp_published":%s,' "$(bool_command csqtt25_peer_published)"
+  printf '"csqtt25_panel_local":%s,' "$(bool_command csqtt25_panel_local)"
   printf '"csqtt_running":%s,' "$(bool_command container_running csqtt)"
   printf '"udp_443_public":%s,' "$(bool_command port_has_non_loopback_listener udp 443)"
   printf '"tcp_443_public":%s,' "$(bool_command port_has_non_loopback_listener tcp 443)"
   printf '"wdtt_udp_public":%s,' "$(bool_command port_has_non_loopback_listener udp "$WDTT_PORT")"
   printf '"csqtt_udp_public":%s,' "$(bool_command port_has_non_loopback_listener udp "$CSQTT_PEER_PORT")"
   printf '"csqtt_web_tcp_public":%s,' "$(bool_command port_has_non_loopback_listener tcp "$CSQTT_WEB_PORT")"
-  printf '"firewall_active":%s,' "$(bool_command nft list table inet "$FIREWALL_TABLE")"
+  printf '"firewall_active":%s,' "$(bool_command test -n "$FIREWALL_RULES")"
+  printf '"firewall_hysteria_whitelist_active":%s,' "$(bool_command firewall_whitelist_active)"
   printf '"firewall_blocklist_active":%s,' "$(bool_command nft list set inet "$FIREWALL_TABLE" "$FIREWALL_BLOCKLIST_SET")"
   printf '"firewall_scanner_logging_active":%s,' "$(bool_command firewall_scanner_logging_active)"
   printf '"firewall_boot_enabled":%s,' "$(bool_command service_enabled "$FIREWALL_SERVICE")"
@@ -542,6 +580,7 @@ check_docker
 check_config_validation
 check_ports
 check_dns
+FIREWALL_RULES="$(nft -s list table inet "$FIREWALL_TABLE" 2>/dev/null || true)"
 check_firewall
 check_network_tuning
 

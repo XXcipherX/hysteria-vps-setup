@@ -111,8 +111,8 @@ if grep -R '\${HYSTERIA_' "$TMP_DIR"; then
 fi
 grep -Fq 'TABLE_NAME="hysteria_vps_filter"' scripts/firewall.sh
 grep -Fq 'udp dport { $udp_ports } accept' scripts/firewall.sh
-grep -Fq 'TCP_PORTS="${HVS_TCP_PORTS:-$(default_service_ports tcp_ports 80,443,46002)}"' scripts/firewall.sh
-grep -Fq 'UDP_PORTS="${HVS_UDP_PORTS:-$(default_service_ports udp_ports 443,56000,46000)}"' scripts/firewall.sh
+grep -Fq 'TCP_PORTS="${HVS_TCP_PORTS:-$(saved_setting tcp_ports 80,443,46002)}"' scripts/firewall.sh
+grep -Fq 'UDP_PORTS="${HVS_UDP_PORTS:-$(saved_setting udp_ports 443,56000,46000)}"' scripts/firewall.sh
 printf 'tcp_ports=80,443,49152\nudp_ports=443,49153,49154\n' > "$TMP_DIR/firewall.state"
 HVS_STATE_DIR="$TMP_DIR" HVS_TCP_PORTS="" HVS_UDP_PORTS="" bash -c '
   set -- status
@@ -121,8 +121,8 @@ HVS_STATE_DIR="$TMP_DIR" HVS_TCP_PORTS="" HVS_UDP_PORTS="" bash -c '
 '
 grep -Fq 'iifname "csqtt1" ip saddr 10.66.67.0/24 accept' scripts/firewall.sh
 grep -Fq 'systemctl enable --now hysteria-vps-firewall.service' scripts/firewall.sh
-grep -Fq 'UDP_RATE="${HVS_UDP_RATE:-200}"' scripts/firewall.sh
-grep -Fq 'UDP_BURST="${HVS_UDP_BURST:-400}"' scripts/firewall.sh
+grep -Fq 'UDP_RATE="${HVS_UDP_RATE:-$(saved_setting udp_rate 200)}"' scripts/firewall.sh
+grep -Fq 'UDP_BURST="${HVS_UDP_BURST:-$(saved_setting udp_burst 400)}"' scripts/firewall.sh
 grep -Fq 'ct state new meter udp4' scripts/firewall.sh
 grep -Fq 'ct state new meter udp6' scripts/firewall.sh
 grep -Fq 'udp dport { $udp_ports } ct state new drop' scripts/firewall.sh
@@ -131,7 +131,7 @@ grep -Fq 'meta nfproto ipv6 udp sport 547 udp dport 546 accept' scripts/firewall
 grep -Fq 'tcp flags & (fin|syn|rst|ack) == syn ct state new meter svc4' scripts/firewall.sh
 grep -Fq 'type filter hook prerouting priority raw; policy accept;' scripts/firewall.sh
 grep -Fq 'type ipv4_addr . inet_proto . inet_service' scripts/firewall.sh
-grep -Fq 'SCANNER_LOG_SET_SIZE="${HVS_SCANNER_LOG_SET_SIZE:-16384}"' scripts/firewall.sh
+grep -Fq 'SCANNER_LOG_SET_SIZE="${HVS_SCANNER_LOG_SET_SIZE:-$(saved_setting scanner_log_set_size 16384)}"' scripts/firewall.sh
 grep -Fq 'read -r -t "$confirmation_timeout"' scripts/firewall.sh
 grep -Fq 'safety_units_stopped()' scripts/firewall.sh
 grep -Fq 'firewall_config_snapshot()' scripts/firewall.sh
@@ -174,7 +174,6 @@ grep -Fq 'container csqtt is running' scripts/diagnose.sh
 grep -Fq 'wdtt_port=$WDTT_PORT' vps-setup.sh
 grep -Fq 'csqtt_peer_port=$CSQTT_PEER_PORT' vps-setup.sh
 grep -Fq 'csqtt_web_port=$CSQTT_WEB_PORT' vps-setup.sh
-grep -Fq '"$input_ssh_port" == "$CSQTT_WEB_PORT"' vps-setup.sh
 grep -Fq 'scanner IPv4 blocklist is active' scripts/diagnose.sh
 grep -Fq 'scanner activity logging is active' scripts/diagnose.sh
 grep -Fq '$FIREWALL_SERVICE is enabled for boot' scripts/diagnose.sh
@@ -184,7 +183,7 @@ grep -Fq 'XanMod kernel is active:' scripts/diagnose.sh
 
 [[ "$(grep -Evc '^[[:space:]]*(#|$)' lists/cyberok-skipa-v4.txt)" -eq 151 ]]
 [[ "$(grep -Ev '^[[:space:]]*(#|$)' lists/cyberok-skipa-v4.txt | git hash-object --stdin)" == "4ef46a9615e575f8192bb5a10adc9237709ae3d7" ]]
-grep -Fq 'BLOCKLIST_FILE="${HVS_BLOCKLIST_FILE:-$SCRIPT_DIR/../lists/cyberok-skipa-v4.txt}"' scripts/firewall.sh
+grep -Fq 'saved_setting blocklist_file "$SCRIPT_DIR/../lists/cyberok-skipa-v4.txt"' scripts/firewall.sh
 grep -Fq 'collect_blocklist' scripts/firewall.sh
 grep -Fq 'set scanner_blocklist_v4 {' scripts/firewall.sh
 grep -Fq 'SCANNER_LOG_TAG="[scanners-activity]"' scripts/firewall.sh
@@ -194,10 +193,6 @@ grep -Fq 'ip saddr @scanner_blocklist_v4 counter drop' scripts/firewall.sh
 grep -Fq 'scanners-hits) scanners_hits ;;' scripts/firewall.sh
 
 grep -Fq 'HYSTERIA_IMAGE="tobyxdd/hysteria:v2"' vps-setup.sh
-grep -Fq 'CSQTT_PEER_PORT="${HVS_CSQTT_PEER_PORT:-46000}"' vps-setup.sh
-grep -Fq 'CSQTT_WEB_PORT="${HVS_CSQTT_WEB_PORT:-46002}"' vps-setup.sh
-grep -Fq 'HVS_TCP_PORTS="80,443,$CSQTT_WEB_PORT"' vps-setup.sh
-grep -Fq 'HVS_UDP_PORTS="443,$WDTT_PORT,$CSQTT_PEER_PORT"' vps-setup.sh
 grep -Fq "envsubst '\${HYSTERIA_PASSWORD}'" vps-setup.sh
 grep -Fq "envsubst '\${HYSTERIA_IMAGE} \${HYSTERIA_CERT_DIR}'" vps-setup.sh
 grep -Fq "envsubst '\${HYSTERIA_DOMAIN} \${HYSTERIA_PASSWORD}'" vps-setup.sh
@@ -298,4 +293,185 @@ fi
 grep -Fq 'Scanner activity logging is not active; run firewall.sh apply first' \
   "$TMP_DIR/scanners-hits-inactive.log"
 
+(
+  HVS_CONF_DIR="$TMP_DIR/conf"
+  HVS_STATE_DIR="$TMP_DIR/state"
+  SSH_PORT=2222
+  unset SSH_CONNECTION SSH_CLIENT
+  source scripts/firewall.sh
+  configure_stack_ports
+  validate_settings
+  collect_whitelist
+  collect_blocklist
+  collect_manual_blocklist
+  generate_ruleset "$TMP_DIR/firewall.nft"
+  TCP_PORTS="80,443,8443"
+  WHITELIST="203.0.113.10,2001:db8::10/128"
+  SYN_RATE=17
+  UDP_RATE=19
+  UDP_PORTS=443,8443
+  collect_whitelist
+  generate_ruleset "$TMP_DIR/custom.nft" "$TABLE_NAME" 1
+  NFT_FILE="$TMP_DIR/custom.nft"
+  grep -Fq 'udp dport { 443, 8443 }' "$NFT_FILE"
+  grep -Fq 'comment "hysteria-whitelist"' "$NFT_FILE"
+  MANUAL4=(198.51.100.3)
+  MANUAL6=(2001:db8::3)
+  generate_manual_ruleset "$TMP_DIR/custom-block.nft"
+  grep -Fq 'elements = { 198.51.100.3 }' "$TMP_DIR/custom-block.nft"
+  grep -Fq 'elements = { 2001:db8::3 }' "$TMP_DIR/custom-block.nft"
+  NFT_FILE="$TMP_DIR/custom-block.nft"
+  MANUAL4=()
+  MANUAL6=()
+  generate_manual_ruleset "$TMP_DIR/custom-unblock.nft"
+  cmp "$TMP_DIR/custom.nft" "$TMP_DIR/custom-unblock.nft"
+  [[ "$(normalize_manual_ip 2001:db8::1)" == "$(normalize_manual_ip 2001:0DB8:0000:0000:0000:0000:0000:0001)" ]]
+  [[ "$(normalize_manual_ip ::)" == "$(normalize_manual_ip 0:0:0:0:0:0:0:0)" ]]
+  [[ "$(normalize_manual_ip 179.51.187.255/22)" == 179.51.184.0/22 ]]
+  [[ "$(normalize_manual_ip 192.0.2.3/31)" == 192.0.2.2/31 ]]
+  [[ "$(normalize_manual_ip 192.0.2.3/32)" == 192.0.2.3 ]]
+  [[ "$(normalize_manual_ip 192.0.2.3/0)" == 0.0.0.0/0 ]]
+  [[ "$(normalize_manual_ip 2001:db8:abcd:ffff:ffff::1/65)" == 2001:db8:abcd:ffff:8000:0:0:0/65 ]]
+  [[ "$(normalize_manual_ip 2001:db8::3/127)" == 2001:db8:0:0:0:0:0:2/127 ]]
+  [[ "$(normalize_manual_ip 2001:db8::1/128)" == "$(normalize_manual_ip 2001:db8::1)" ]]
+  [[ "$(normalize_manual_ip 2001:db8::1/0)" == 0:0:0:0:0:0:0:0/0 ]]
+  for invalid in 256.0.0.1 192.0.2.1/33 2001:db8::/129 192.0.2.1/ 192.0.2.1/-1 192.0.2.1/24/1; do
+    if normalize_manual_ip "$invalid" >/dev/null 2>&1; then
+      echo "Invalid manual IP/CIDR was accepted: $invalid" >&2
+      exit 1
+    fi
+  done
+  MANUAL_BLOCKLIST_FILE="$TMP_DIR/legacy-manual.txt"
+  printf '%s\n' '2001:0DB8:0000:0000:0000:0000:0000:0001' > "$MANUAL_BLOCKLIST_FILE"
+  collect_manual_blocklist
+  [[ "${MANUAL6[0]}" == "$(normalize_manual_ip 2001:db8::1)" ]]
+  NFT_FILE="$TMP_DIR/custom.nft"
+  # A failed enable must restore all previous files, including the unit.
+  mkdir -p "$STATE_DIR" "$CONF_DIR"
+  SERVICE_FILE="$TMP_DIR/service"
+  echo old > "$SERVICE_FILE"
+  echo old > "$STATE_DIR/firewall.state"
+  systemctl() { [[ "$1" != enable ]]; }
+  if persist_firewall "$TMP_DIR/firewall.nft"; then exit 1; fi
+  cmp "$NFT_FILE" "$TMP_DIR/custom-unblock.nft"
+  [[ "$(<"$SERVICE_FILE")" == old && "$(<"$STATE_DIR/firewall.state")" == old ]]
+  systemctl() { :; }
+  persist_firewall "$TMP_DIR/custom-unblock.nft"
+  HVS_STATE_DIR="$STATE_DIR" bash -c '
+    source scripts/firewall.sh
+    [[ "$UDP_PORTS" == 443,8443 && "$UDP_RATE" == 19 && "$SYN_RATE" == 17 ]]
+    [[ "$WHITELIST" == 203.0.113.10,* ]]
+  '
+  HVS_STATE_DIR="$STATE_DIR" HVS_WHITELIST='' bash -c '
+    source scripts/firewall.sh
+    [[ -z "$WHITELIST" ]]
+  '
+)
+
+(
+  unset HVS_XANMOD_BRANCH HVS_XANMOD_REPO_URL HVS_XANMOD_PACKAGE HVS_XANMOD_DKMS_TOOLS
+  unset cpu_level fingerprint
+  official=https://deb.xanmod.org
+  tuna=https://mirrors.tuna.tsinghua.edu.cn/xanmod
+  source_file="$TMP_DIR/xanmod-release.sources"
+
+  # Exercise install without root, network access or changes to the host.
+  run_xanmod() (
+    source scripts/xanmod.sh --help >/dev/null
+    SOURCE_FILE="$source_file"
+    STATE_DIR="$TMP_DIR"
+    STATE_FILE="$STATE_DIR/xanmod.state"
+    require_root() { :; }
+    preflight() { :; }
+    codename() { echo bookworm; }
+    cpu_psabi_level() { echo "${cpu_level:-3}"; }
+    install() { :; }
+    curl() { [[ "$*" == *https://gitlab.com/afrd.gpg* ]]; }
+    gpg() {
+      if [[ "$1" == --show-keys ]]; then
+        printf 'fpr:::::::::%s:\n' "${fingerprint:-D38D7D1DA1349567ADED882D86F7D09EE734E623}"
+      fi
+    }
+    apt-cache() { :; }
+    apt-get() {
+      echo "$*" >> "$TMP_DIR/apt.calls"
+      if [[ "$1" == update && -f "$SOURCE_FILE" ]]; then
+        grep '^URIs:' "$SOURCE_FILE" >> "$TMP_DIR/apt.uris"
+      fi
+    }
+    install_xanmod
+  )
+
+  check_xanmod() {
+    local expected="$1" package="$2"
+    : > "$TMP_DIR/apt.uris"
+    : > "$TMP_DIR/apt.calls"
+    run_xanmod 2>&1 | tee "$TMP_DIR/xanmod.log"
+    [[ "$(cat "$TMP_DIR/apt.uris")" == "URIs: $expected" ]]
+    [[ "$(grep '^URIs:' "$source_file")" == "URIs: $expected" ]]
+    grep -Fxq 'Signed-By: /etc/apt/keyrings/xanmod-archive-keyring.gpg' "$source_file"
+    grep -Fxq "install -y $package" "$TMP_DIR/apt.calls"
+    grep -Fq "$expected" "$TMP_DIR/xanmod.log"
+  }
+
+  cpu_level=1 check_xanmod "$official" linux-xanmod-lts-x64v1
+  HVS_XANMOD_BRANCH=main HVS_XANMOD_REPO_URL="$tuna" check_xanmod "$tuna" linux-xanmod-x64v3
+  check_xanmod "$official" linux-xanmod-lts-x64v3
+  cpu_level=2 HVS_XANMOD_BRANCH=edge HVS_XANMOD_REPO_URL="$tuna/" check_xanmod "$tuna" linux-xanmod-edge-x64v2
+  HVS_XANMOD_BRANCH=rt HVS_XANMOD_REPO_URL=https://mirror.example:8443/repo/// \
+    check_xanmod https://mirror.example:8443/repo linux-xanmod-rt-x64v3
+  HVS_XANMOD_REPO_URL="" check_xanmod "$official" linux-xanmod-lts-x64v3
+
+  cp "$source_file" "$TMP_DIR/xanmod.before"
+  check_xanmod "$official" linux-xanmod-lts-x64v3
+  cmp "$TMP_DIR/xanmod.before" "$source_file"
+  : > "$TMP_DIR/apt.calls"
+  for invalid in http://example.org https:// https:///repo https://host:65536 https://user@host \
+      " $tuna" "$tuna " "$tuna?query" "$tuna#fragment" \
+      "$tuna"$'\tfoo' "$tuna"$'\nTrusted: yes' "$tuna"$'\r' "$tuna"$'\x1b'; do
+    if HVS_XANMOD_REPO_URL="$invalid" run_xanmod > "$TMP_DIR/xanmod.log" 2>&1; then
+      echo "Invalid XanMod URL was accepted" >&2
+      exit 1
+    fi
+    grep -Fq 'HVS_XANMOD_REPO_URL' "$TMP_DIR/xanmod.log"
+  done
+  [[ ! -s "$TMP_DIR/apt.calls" ]]
+  cmp "$TMP_DIR/xanmod.before" "$source_file"
+  if fingerprint=wrong HVS_XANMOD_REPO_URL="$tuna" run_xanmod > "$TMP_DIR/xanmod.log" 2>&1; then
+    echo "Invalid XanMod key was accepted" >&2
+    exit 1
+  fi
+  grep -Fq 'Could not fetch a valid XanMod key' "$TMP_DIR/xanmod.log"
+  cmp "$TMP_DIR/xanmod.before" "$source_file"
+)
+
+(
+  HVS_STATE_DIR="$TMP_DIR/compat-state"
+  mkdir -p "$HVS_STATE_DIR"
+  printf '%s\n' 'tcp_ports=80,443,46002,12000' 'udp_ports=443,56000,46000,12001' > "$HVS_STATE_DIR/firewall.state"
+  source scripts/firewall.sh
+  HVS_WDTT_PORT=57000 HVS_CSQTT_PEER_PORT=47000 HVS_CSQTT_WEB_PORT=47002 configure_stack_ports
+  [[ "$TCP_PORTS" == 80,443,47002,12000 && "$UDP_PORTS" == 443,57000,47000,12001 ]]
+  [[ "$CSQTT25_PEER_PORT" == 46010 && "$CSQTT25_WEB_PORT" == 46012 ]]
+  printf '%s\n' 'tcp_ports=80,443,12000' 'udp_ports=443,57000,12001' \
+    'wdtt_port=57000' 'csqtt_web_port=47002' 'csqtt_peer_port=47000' > "$HVS_STATE_DIR/firewall.state"
+  configure_stack_ports
+  [[ "$WDTT_PORT" == 57000 && "$CSQTT_WEB_PORT" == 47002 && "$CSQTT_PEER_PORT" == 47000 ]]
+  [[ "$TCP_PORTS" == 80,443,12000 && "$UDP_PORTS" == 443,57000,12001 ]]
+  HVS_WDTT_PORT=58000 HVS_CSQTT_WEB_PORT=48002 configure_stack_ports
+  [[ "$TCP_PORTS" == 80,443,12000 && "$UDP_PORTS" == 443,58000,12001 ]]
+  [[ "$(remap_service_ports 443,57000,47000 57000 47000 47000 57000)" == 443,47000,57000 ]]
+  rm "$HVS_STATE_DIR/firewall.state"
+  printf '%s\n' 'wdtt_port=57000' 'csqtt_web_port=47002' 'csqtt_peer_port=47000' > "$HVS_STATE_DIR/install.env"
+  configure_stack_ports
+  [[ "$TCP_PORTS" == 80,443,47002 && "$UDP_PORTS" == 443,57000,47000 ]]
+  rm "$HVS_STATE_DIR/install.env"
+  for port in 443 56000 56001 46000 0 65536 0443; do
+    if CSQTT25_PEER_PORT="$port" load_stack_ports; then exit 1; fi
+  done
+  for port in 80 443 46002 2222; do
+    if CSQTT25_WEB_PORT="$port" load_stack_ports 2222; then exit 1; fi
+  done
+  if (HVS_TCP_PORTS=80,443,46012 TCP_PORTS=80,443,46012 configure_stack_ports); then exit 1; fi
+)
 echo "SMOKE: OK"

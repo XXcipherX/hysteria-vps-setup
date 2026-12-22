@@ -56,6 +56,17 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$E2E_DIR/hysteria/acme/key.pem" \
   -out "$E2E_DIR/hysteria/acme/cert.pem" >/dev/null 2>&1
 
+(
+  cd "$REPO_ROOT"
+  HVS_MTPROTO_CERT_DIR="$HYSTERIA_CERT_DIR"
+  source vps-setup.sh
+  prepare_shared_certificate
+  if (HYSTERIA_DOMAIN=wrong.example prepare_shared_certificate); then
+    echo "Accepted the wrong MTProto domain" >&2
+    exit 1
+  fi
+)
+
 python3 - \
   "$E2E_DIR/hysteria/config.yaml" \
   "$E2E_DIR/client.yaml" \

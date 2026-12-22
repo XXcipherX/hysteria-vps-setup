@@ -30,9 +30,8 @@ BACKUP_ROOT="/var/backups/hysteria-vps-setup"
 BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
 HYSTERIA_IMAGE="tobyxdd/hysteria:v2"
 MTPROTO_DIR="${HVS_MTPROTO_DIR:-/opt/mtproto-proxy}"
-WDTT_PORT="${HVS_WDTT_PORT:-56000}"
-CSQTT_PEER_PORT="${HVS_CSQTT_PEER_PORT:-46000}"
-CSQTT_WEB_PORT="${HVS_CSQTT_WEB_PORT:-46002}"
+# shellcheck source=scripts/stack-ports.sh
+source "$SCRIPT_DIR/scripts/stack-ports.sh"
 HYSTERIA_CERT_DIR=""
 SSH_SAFETY_UNIT="hysteria-vps-ssh-safety"
 SSH_SAFETY_DELAY="${HVS_SAFETY_DELAY:-300}"
@@ -130,10 +129,13 @@ prepare_shared_certificate() {
     || die "MTProto certificate is missing: $HYSTERIA_CERT_DIR/cert.pem"
   [[ -r "$HYSTERIA_CERT_DIR/key.pem" ]] \
     || die "MTProto private key is missing: $HYSTERIA_CERT_DIR/key.pem"
-  openssl x509 -in "$HYSTERIA_CERT_DIR/cert.pem" -noout -checkhost "$HYSTERIA_DOMAIN" >/dev/null 2>&1 \
+  local cert_key private_key
+  openssl x509 -in "$HYSTERIA_CERT_DIR/cert.pem" -noout -checkhost "$HYSTERIA_DOMAIN" \
+    | grep -F 'does match certificate' >/dev/null \
     || die "MTProto certificate does not cover $HYSTERIA_DOMAIN"
-  openssl pkey -in "$HYSTERIA_CERT_DIR/key.pem" -noout >/dev/null 2>&1 \
-    || die "MTProto private key is invalid"
+  cert_key="$(openssl x509 -in "$HYSTERIA_CERT_DIR/cert.pem" -noout -pubkey)"
+  private_key="$(openssl pkey -in "$HYSTERIA_CERT_DIR/key.pem" -pubout)"
+  [[ -n "$cert_key" && "$cert_key" == "$private_key" ]] || die "MTProto key does not match the certificate"
   export HYSTERIA_CERT_DIR
 }
 
@@ -144,11 +146,10 @@ read_security_options() {
     SSH_USER=""
     export SSH_PORT SSH_USER
   else
-    read -r -e -p "Enter SSH port (default 22; TCP ports 80, 443, and $CSQTT_WEB_PORT are reserved): " input_ssh_port
+    read -r -e -p "Enter SSH port (default 22; TCP ports 80, 443, $CSQTT_WEB_PORT and $CSQTT25_WEB_PORT are reserved): " input_ssh_port
     input_ssh_port="${input_ssh_port:-22}"
-    while ! [[ "$input_ssh_port" =~ ^[0-9]+$ ]] \
-      || (( 10#$input_ssh_port < 1 || 10#$input_ssh_port > 65535 )) \
-      || [[ "$input_ssh_port" == "80" || "$input_ssh_port" == "443" || "$input_ssh_port" == "$CSQTT_WEB_PORT" ]]; do
+    while ! distinct_ports TCP 80 443 "$CSQTT_WEB_PORT" "$CSQTT25_WEB_PORT" "$input_ssh_port" \
+      || { ssh_port_is_listening "$input_ssh_port" && ! sshd -T | grep -Fx "port $input_ssh_port" >/dev/null; }; do
       read -r -e -p "Invalid or reserved port. Enter again: " input_ssh_port
       input_ssh_port="${input_ssh_port:-22}"
     done
@@ -187,7 +188,20 @@ ensure_docker() {
     info "Installing Docker Engine and Compose..."
     docker_install
   fi
+  unset COMPOSE_REMOVE_ORPHANS
   systemctl enable --now docker
+}
+
+check_hysteria_owner() {
+  local project pid=0 sockets
+  if project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' hysteria 2>/dev/null)"; then
+    [[ "$project" == hysteria-vps-setup ]] || die "Container hysteria belongs to a different project"
+    pid="$(docker inspect -f '{{.State.Pid}}' hysteria)"
+  fi
+  sockets="$(ss -H -lunp 'sport = :443')"
+  if [[ -n "$sockets" ]] && { [[ "$pid" == 0 ]] || grep -Fv "pid=$pid," <<< "$sockets" >/dev/null; }; then
+    die "UDP 443 is already used by another service"
+  fi
 }
 
 generate_credentials() {
@@ -299,18 +313,17 @@ arm_ssh_safety() {
   local conf="/etc/ssh/sshd_config"
   local dropin_dir="/etc/ssh/sshd_config.d"
   local backup_conf="$BACKUP_DIR$conf"
-  local backup_dropin="$BACKUP_DIR$dropin_dir"
+  local backup_dropin="$BACKUP_DIR$dropin_dir/00-hysteria-vps-hardened.conf"
 
   systemctl stop "$SSH_SAFETY_UNIT.timer" "$SSH_SAFETY_UNIT.service" >/dev/null 2>&1 || true
   # shellcheck disable=SC2016 # Positional parameters expand inside the child shell.
   systemd-run --quiet --unit="$SSH_SAFETY_UNIT" --on-active="${SSH_SAFETY_DELAY}s" \
     /bin/bash -c '
       cp -a -- "$1" "$2"
-      rm -rf -- "$3"
-      if [[ -d "$4" ]]; then
-        cp -a -- "$4" "$3"
+      if [[ -f "$4" ]]; then
+        cp -a -- "$4" "$3/00-hysteria-vps-hardened.conf"
       else
-        install -d -m 0755 "$3"
+        rm -f -- "$3/00-hysteria-vps-hardened.conf"
       fi
       if sshd -t; then
         socket_unit=""
@@ -339,14 +352,13 @@ restore_ssh_config() {
   local conf="/etc/ssh/sshd_config"
   local dropin_dir="/etc/ssh/sshd_config.d"
   local backup_conf="$BACKUP_DIR$conf"
-  local backup_dropin="$BACKUP_DIR$dropin_dir"
+  local backup_dropin="$BACKUP_DIR$dropin_dir/00-hysteria-vps-hardened.conf"
 
   cp -a -- "$backup_conf" "$conf"
-  rm -rf -- "$dropin_dir"
-  if [[ -d "$backup_dropin" ]]; then
-    cp -a -- "$backup_dropin" "$dropin_dir"
+  if [[ -f "$backup_dropin" ]]; then
+    cp -a -- "$backup_dropin" "$dropin_dir/"
   else
-    install -d -m 0755 "$dropin_dir"
+    rm -f -- "$dropin_dir/00-hysteria-vps-hardened.conf"
   fi
   sshd -t || die "The backed-up SSH configuration is invalid"
   restart_ssh_listener
@@ -363,7 +375,6 @@ sshd_edit() {
 
   sed -i 's|^[[:space:]]*Include[[:space:]]\+/etc/ssh/sshd_config.d/\*.conf|#&|' "$conf"
   sed -i '1iInclude /etc/ssh/sshd_config.d/*.conf' "$conf"
-  rm -f /etc/ssh/sshd_config.d/*.conf
 
   cat > /etc/ssh/sshd_config.d/00-hysteria-vps-hardened.conf <<EOF
 Port $SSH_PORT
@@ -374,7 +385,7 @@ ChallengeResponseAuthentication no
 PubkeyAuthentication yes
 EOF
 
-  if ! sshd -t; then
+  if ! sshd -t || [[ "$(sshd -T | awk '$1 == "port" {print $2}' | sort -u)" != "$SSH_PORT" ]]; then
     restore_ssh_config
     disarm_ssh_safety
     die "sshd configuration validation failed; previous configuration restored"
@@ -418,9 +429,8 @@ configure_firewall() {
     info "Detected listening SSH port: $SSH_PORT"
   fi
 
-  SSH_PORT="$SSH_PORT" HVS_TCP_PORTS="80,443,$CSQTT_WEB_PORT" \
-    HVS_UDP_PORTS="443,$WDTT_PORT,$CSQTT_PEER_PORT" \
-    bash "$SCRIPT_DIR/scripts/firewall.sh" apply
+  SSH_PORT="$SSH_PORT" HVS_WDTT_PORT="$WDTT_PORT" HVS_CSQTT_PEER_PORT="$CSQTT_PEER_PORT" \
+    HVS_CSQTT_WEB_PORT="$CSQTT_WEB_PORT" bash "$SCRIPT_DIR/scripts/firewall.sh" apply
   ok "Firewall setup completed"
 }
 
@@ -442,11 +452,11 @@ start_services() {
   local attempt
 
   info "Validating Compose configuration..."
-  docker compose -f "$INSTALL_DIR/docker-compose.yml" config -q
-  docker compose -f "$INSTALL_DIR/docker-compose.yml" pull
+  docker compose -p hysteria-vps-setup -f "$INSTALL_DIR/docker-compose.yml" config -q
+  docker compose -p hysteria-vps-setup -f "$INSTALL_DIR/docker-compose.yml" pull
 
   info "Starting Hysteria 2..."
-  docker compose -f "$INSTALL_DIR/docker-compose.yml" up -d
+  docker compose -p hysteria-vps-setup -f "$INSTALL_DIR/docker-compose.yml" up -d
 
   for ((attempt = 1; attempt <= 20; attempt++)); do
     if container_running hysteria; then
@@ -456,8 +466,8 @@ start_services() {
     sleep 2
   done
 
-  docker compose -f "$INSTALL_DIR/docker-compose.yml" ps >&2 || true
-  docker compose -f "$INSTALL_DIR/docker-compose.yml" logs --tail=100 >&2 || true
+  docker compose -p hysteria-vps-setup -f "$INSTALL_DIR/docker-compose.yml" ps >&2 || true
+  docker compose -p hysteria-vps-setup -f "$INSTALL_DIR/docker-compose.yml" logs --tail=100 >&2 || true
   die "Containers did not become healthy enough to remain running"
 }
 
@@ -528,12 +538,14 @@ main() {
   check_platform
   check_repository_files
   confirm_reinstall
+  load_stack_ports
   install_dependencies
   read_domain
   prepare_shared_certificate
   read_security_options
   read_performance_options
   ensure_docker
+  check_hysteria_owner
   generate_credentials
   render_configs
   configure_ssh
@@ -545,4 +557,4 @@ main() {
   print_result
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

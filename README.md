@@ -3,7 +3,7 @@
 [![CI](https://github.com/XXcipherX/hysteria-vps-setup/actions/workflows/ci.yml/badge.svg)](https://github.com/XXcipherX/hysteria-vps-setup/actions/workflows/ci.yml)
 
 Интерактивный установщик Hysteria 2 для VPS с Docker-версиями `mtproto.zig`,
-WDTT и CSQTT. Hysteria использует `443/udp`, общий сертификат MTProto Caddy и
+WDTT, CSQTT и CSQTT 2.5.0. Hysteria использует `443/udp`, общий сертификат MTProto Caddy и
 создает готовые YAML и URI для подключения клиента.
 
 ## Возможности
@@ -12,7 +12,7 @@ WDTT и CSQTT. Hysteria использует `443/udp`, общий сертиф�
 - использование и автоматическое обновление сертификата существующего MTProto Caddy;
 - криптографически стойкий пароль, клиентский YAML и штатный `hysteria2://` URI;
 - совместная работа MTProto на `443/tcp`, Hysteria на `443/udp`, WDTT на
-  `56000/udp` и CSQTT на `46000/udp` с web-панелью на `46002/tcp`;
+  `56000/udp` и двух независимых экземпляров CSQTT на `46000/udp` и `46010/udp`;
 - независимые опциональные шаги SSH hardening и nftables с автоматическим откатом;
 - локальный список известных адресов сканирования с ограниченным логированием;
 - профиль UDP/QUIC согласно специфике Hysteria 2;
@@ -27,7 +27,7 @@ WDTT и CSQTT. Hysteria использует `443/udp`, общий сертиф�
 - права `root` или возможность использовать `sudo`;
 - публичный IPv4 и/или IPv6;
 - домен с A и/или AAAA-записью, направленной на VPS;
-- запущенные контейнеры `mtproto-proxy`, `mtproto-mask-caddy`, `wdtt` и `csqtt`;
+- запущенные контейнеры `mtproto-proxy`, `mtproto-mask-caddy`, `wdtt`, `csqtt` и `csqtt25`;
 - доступные входящие порты:
 
   | Порт | Назначение |
@@ -38,12 +38,23 @@ WDTT и CSQTT. Hysteria использует `443/udp`, общий сертиф�
   | `56000/udp` | WDTT |
   | `46000/udp` | CSQTT |
   | `46002/tcp` | CSQTT web-панель |
+  | `46010/udp` | CSQTT 2.5.0 через Docker bridge (IPv4) |
   | SSH-порт | Администрирование сервера |
 
 Если провайдер использует отдельный firewall или security group, откройте эти
 порты до запуска установщика.
 
+Порт `46012/tcp` остаётся на `127.0.0.1`. Не открывайте его в панели провайдера.
+Внутренний порт WireGuard WDTT (`56001/udp`) также не требует внешнего доступа.
+Для CSQTT 2.5.0 нужны локальный Docker Engine 28+, Compose, публичный IPv4,
+`/dev/net/tun` и включённый IPv4 forwarding. Старый CSQTT уже включает forwarding.
+
 ## Быстрый старт
+
+Сначала установите [MTProto с Caddy](https://github.com/XXcipherX/mtproto.zig),
+[WDTT и исходный CSQTT](https://github.com/XXcipherX/vkturn-vps-setup).
+Затем [установите CSQTT 2.5.0 отдельно](#отдельный-csqtt-250) с портами
+`46010/udp` и `127.0.0.1:46012/tcp`. После этого запустите установщик Hysteria.
 
 ```bash
 git clone --branch feat/mtproto-wdtt-csqtt-compat --single-branch \
@@ -52,7 +63,12 @@ cd hysteria-vps-setup
 sudo bash vps-setup.sh
 ```
 
-Установщик запросит:
+Если Hysteria из этой ветки уже работает, после установки CSQTT 2.5.0
+обновите правила из каталога `hysteria-vps-setup` командой
+`sudo bash scripts/firewall.sh apply`. Повторный запуск `vps-setup.sh`
+заменит пароль Hysteria.
+
+Установщик Hysteria запросит:
 
 1. домен из `[censorship].tls_domain` установленного MTProto;
 2. настройку SSH security;
@@ -62,7 +78,10 @@ sudo bash vps-setup.sh
 После завершения импортируйте выведенный URI в клиент Hysteria 2 либо
 используйте сохраненный клиентский YAML.
 
-Если WDTT или CSQTT настроены не на стандартные порты, передайте их при запуске:
+Скрипты читают номера портов из `/opt/vkturn-vps-setup/.env`,
+`/opt/csqtt-docker/.env` и `/opt/csqtt25-docker/.env`. Для нестандартных
+путей передайте порты явно скриптам Hysteria (включая `HVS_WDTT_WG_PORT`,
+если изменён внутренний порт WireGuard). Пример для Hysteria:
 
 ```bash
 sudo HVS_WDTT_PORT=56000 \
@@ -72,7 +91,37 @@ sudo HVS_WDTT_PORT=56000 \
 ```
 
 Выбранные порты сохраняются для диагностики и повторного применения firewall.
-SSH нельзя переносить на TCP-порт CSQTT web-панели.
+SSH нельзя переносить на TCP-порты обеих панелей CSQTT.
+
+### Отдельный CSQTT 2.5.0
+
+В каталоге [vkturn-vps-setup](https://github.com/XXcipherX/vkturn-vps-setup/blob/main/csqtt-2.5.0-docker-setup.sh)
+запустите установщик из актуальной ветки `main`. При первой установке он
+использует `46010/udp` и `127.0.0.1:46012/tcp`.
+
+```bash
+sudo bash csqtt-2.5.0-docker-setup.sh
+```
+
+Если CSQTT 2.5.0 уже установлен на портах `46000/udp` и `46002/tcp`,
+повторный запуск их сохранит. Перед установкой CSQTT 2.1.9 на эти порты
+[перенесите 2.5.0 на новые порты](https://github.com/XXcipherX/vkturn-vps-setup#csqtt-250-с-docker-compose).
+
+Проект Compose и контейнер называются
+`csqtt25`, образ — `ghcr.io/xxcipherx/csqtt-server:2.5.0`.
+База хранится в `/opt/csqtt25-docker/data`. Старая база остаётся в своём
+каталоге. Интерфейс `csqtt1` и NAT новой версии находятся внутри контейнера.
+Публичный IPv4 определяется через api.ipify.org, если не задан через
+`CSQTT25_PUBLIC_IP`. Повторный запуск сохраняет порты,
+учётные данные и БД. Для панели создайте туннель с клиентского компьютера
+(укажите свой SSH-порт и пользователя).
+
+```bash
+ssh -N -L 127.0.0.1:46012:127.0.0.1:46012 -p 22 user@server
+```
+
+Откройте `https://127.0.0.1:46012/`. Логин и пароль находятся в полях
+`CSQTT_WEB_USER` и `CSQTT_WEB_PASS` файла `/opt/csqtt25-docker/.env` на VPS.
 
 ## Что делает установщик
 
@@ -86,8 +135,8 @@ host network:
 | --- | --- | --- |
 | `hysteria` | `tobyxdd/hysteria:v2` | Hysteria 2 на `443/udp` |
 
-Hysteria слушает только `443/udp`. `443/tcp`, `80/tcp`, TLS-сертификат и
-маскировку обслуживает существующий MTProto Caddy. По умолчанию сертификат
+Hysteria слушает только `443/udp`. `443/tcp` занимает MTProto. Его Caddy обслуживает
+`80/tcp`, сертификат и локальный HTTPS для маскировки. По умолчанию сертификат
 монтируется read-only из
 `/opt/mtproto-proxy/caddy/ssl/mtproto-mask/<домен>`.
 
@@ -120,13 +169,34 @@ hardening установщик:
 
 Firewall создаёт только отдельную таблицу `inet hysteria_vps_filter`, не
 очищая чужие правила nftables. Он разрешает loopback, established/related,
-текущий SSH client IP, выбранный SSH-порт, `80/tcp`, `443/tcp`, `46002/tcp`,
+выбранный SSH-порт, `80/tcp`, `443/tcp`, `46002/tcp`,
 `443/udp`, `56000/udp`, `46000/udp` и необходимый ICMP/ICMPv6. Для SSH и новых
 TCP-соединений действуют per-IP rate limits. Входящий трафик по умолчанию
 блокируется, исходящий — разрешён. Цепочка `forward` не создаётся, чтобы
 маршрутизацией и NAT интерфейсов `wdtt0` и `csqtt1` управляли сами WDTT и CSQTT.
+Docker публикует `46010/udp` через DNAT и пересылку, поэтому в `HVS_UDP_PORTS`
+этот порт добавлять не нужно. Ручные и автоматические блокировки адресов действуют
+до DNAT для всех сервисов. Фильтр Hysteria применяется только к локальным
+назначениям на `443/udp` и пропускает транзитный QUIC клиентов туннелей.
 Для адресованного самому серверу трафика разрешена только сеть CSQTT
 `10.66.67.0/24` на интерфейсе `csqtt1`, как и в штатных правилах CSQTT.
+
+При повторном `apply` обновляются номера ранее открытых портов сервисов.
+Исключённые из списка порты остаются закрытыми. Сохраняются дополнительные порты, лимиты, таймеры, путь к списку
+сканеров и `HVS_WHITELIST`. Чтобы ограничить доступ к Hysteria на `443/udp`,
+задайте разрешённые IPv4/IPv6 или подсети через запятую. Если указана только
+одна семья адресов, для другой доступ закрыт. TCP-порты и остальные UDP-порты
+сохраняют свои правила. Лимиты и блокировки действуют и для разрешённых адресов.
+
+```bash
+sudo HVS_WHITELIST='203.0.113.0/24,2001:db8::10' bash scripts/firewall.sh apply
+sudo HVS_WHITELIST='' bash scripts/firewall.sh apply  # вернуть публичный доступ
+```
+
+При первом обновлении со старых правил укажите список явно. Старая версия
+не сохраняла его в `firewall.state`. Адрес текущего SSH-клиента больше не
+получает доступ ко всем портам. Режим виден в `firewall.sh status` и поле
+`firewall_hysteria_whitelist_active` диагностики JSON.
 
 Записи scanner blocklist отбрасываются в `prerouting` до conntrack. Новые
 TCP-соединения на открытых портах принимаются только с SYN; для новых UDP-потоков
@@ -141,7 +211,8 @@ TCP-соединения на открытых портах принимаютс
 Подтверждение ограничено временем таймера с запасом 5 секунд. Скрипт проверяет,
 что таймер остановлен и правила остались на месте, прежде чем включить загрузку
 firewall при старте системы. Повторная загрузка заменяет таблицу одной транзакцией
-nftables: ошибка загрузки не удаляет действующие правила.
+nftables. При ошибке сохранения скрипт восстанавливает прежние правила,
+файлы и настройку автозапуска.
 
 Встроенный файл `lists/cyberok-skipa-v4.txt` содержит зафиксированный список
 IPv4/CIDR известных сканирующих узлов. Он основан на снимке
@@ -256,17 +327,20 @@ sudo bash scripts/firewall.sh status
 sudo bash scripts/firewall.sh scanners-hits
 sudo bash scripts/firewall.sh block 203.0.113.10
 sudo bash scripts/firewall.sh unblock 203.0.113.10
+sudo bash scripts/firewall.sh block 2001:db8:1::/64
+sudo bash scripts/firewall.sh unblock 2001:db8:1::/64
 sudo bash scripts/firewall.sh blocklist
 sudo bash scripts/firewall.sh delete
 ```
 
 Ручной список `/etc/hysteria-vps-setup/manual-blocklist.txt` хранится вне Git и
 сохраняется после `delete`. Команды `block`/`unblock` принимают один IPv4 или IPv6
-адрес (не подсеть), повторно применяют firewall с обычной проверкой SSH и
+адрес или подсеть CIDR. Они меняют только ручные блокировки, проверяют SSH и
 сохраняют результат для загрузки после reboot. Если подтверждение не получено,
 изменение ручного списка тоже отменяется. Ручная блокировка действует до
-правил whitelist; счётчики правил при применении сбрасываются. Эти адреса не
-смешиваются с журналом известных сканеров.
+правил whitelist и логирования сканеров. Счётчики при применении сбрасываются.
+Подсети нормализуются, например `192.0.2.7/24` сохраняется как `192.0.2.0/24`.
+`unblock` снимает именно указанную запись. Более широкая блокировка остаётся.
 
 Проверить правила без применения:
 
@@ -281,7 +355,7 @@ sudo HVS_DRY_RUN=1 SSH_PORT=2222 \
 | `SSH_PORT` | сохраненный порт или `22` | Разрешенный SSH-порт |
 | `HVS_TCP_PORTS` | сохранённые или `80,443,46002` | Публичные TCP-порты MTProto и CSQTT web-панели |
 | `HVS_UDP_PORTS` | сохранённые или `443,56000,46000` | Публичные UDP-порты Hysteria, WDTT и CSQTT |
-| `HVS_WHITELIST` | пусто | IPv4, IPv6 или CIDR через запятую |
+| `HVS_WHITELIST` | пусто | IPv4, IPv6 или CIDR для `443/udp` |
 | `HVS_BLOCKLIST_FILE` | `lists/cyberok-skipa-v4.txt` | Локальный IPv4/CIDR blocklist |
 | `HVS_SCANNER_LOG_GLOBAL_RATE` | `30` | Общий лимит записей в минуту после burst |
 | `HVS_SCANNER_LOG_GLOBAL_BURST` | `50` | Общий burst записей |
@@ -356,6 +430,7 @@ sudo HVS_XANMOD_PACKAGE=linux-xanmod-lts-x64v3 bash scripts/xanmod.sh install
 | Переменная | Значение по умолчанию | Описание |
 | --- | --- | --- |
 | `HVS_XANMOD_BRANCH` | `lts` | `lts`, `main`, `edge` или `rt` |
+| `HVS_XANMOD_REPO_URL` | `https://deb.xanmod.org` | HTTPS-зеркало APT с проверкой ключа XanMod |
 | `HVS_XANMOD_PACKAGE` | пусто | Точное имя пакета вместо автоопределения |
 | `HVS_XANMOD_DKMS_TOOLS` | `0` | `1` для установки минимального DKMS toolchain |
 | `HVS_STATE_DIR` | `/var/lib/hysteria-vps-setup` | Директория состояния |
@@ -388,6 +463,9 @@ GitHub Actions также проверяет Bash-синтаксис, запус
 разбирает YAML-шаблоны, выполняет smoke-тесты, валидирует правила через `nft -c`
 и проверяет их реальными пакетами в изолированных network namespaces, включая
 порты WDTT и CSQTT, доступ с `csqtt1` и отсутствие цепочки `forward`.
+Временный контейнер `ghcr.io/xxcipherx/csqtt-server:2.5.0` работает одновременно
+с Hysteria на `443/udp`. CI проверяет доставку UDP-пакета на `46010` через Docker
+и доступ к панели на `46012/tcp` только через loopback.
 Отдельная еженедельная проверка загружает актуальный образ
 `tobyxdd/hysteria:v2` и проверяет конфигурацию с внешним TLS-сертификатом.
 

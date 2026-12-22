@@ -9,7 +9,6 @@ STATE_DIR="${HVS_STATE_DIR:-/var/lib/hysteria-vps-setup}"
 NFT_FILE="$CONF_DIR/firewall.nft"
 SERVICE_FILE="/etc/systemd/system/hysteria-vps-firewall.service"
 SAFETY_UNIT="hysteria-vps-fw-safety"
-BLOCKLIST_FILE="${HVS_BLOCKLIST_FILE:-$SCRIPT_DIR/../lists/cyberok-skipa-v4.txt}"
 MANUAL_BLOCKLIST_FILE="$CONF_DIR/manual-blocklist.txt"
 SCANNER_LOG_TAG="[scanners-activity]"
 
@@ -26,6 +25,10 @@ read_state_value() {
   ' "$file"
 }
 
+saved_setting() {
+  read_state_value "$STATE_DIR/firewall.state" "$1" 2>/dev/null || printf '%s\n' "$2"
+}
+
 default_ssh_port() {
   local file value
   for file in "$STATE_DIR/firewall.state" "$STATE_DIR/install.env"; do
@@ -38,32 +41,27 @@ default_ssh_port() {
   printf '22\n'
 }
 
-default_service_ports() {
-  local key="$1" fallback="$2" value
-  value="$(read_state_value "$STATE_DIR/firewall.state" "$key" 2>/dev/null || true)"
-  printf '%s\n' "${value:-$fallback}"
-}
-
 SSH_PORT="${SSH_PORT:-$(default_ssh_port)}"
-TCP_PORTS="${HVS_TCP_PORTS:-$(default_service_ports tcp_ports 80,443,46002)}"
-UDP_PORTS="${HVS_UDP_PORTS:-$(default_service_ports udp_ports 443,56000,46000)}"
-WHITELIST="${HVS_WHITELIST:-}"
-SYN_RATE="${HVS_SYN_RATE:-200}"
-SYN_BURST="${HVS_SYN_BURST:-400}"
-UDP_RATE="${HVS_UDP_RATE:-200}"
-UDP_BURST="${HVS_UDP_BURST:-400}"
-SSH_RATE="${HVS_SSH_RATE:-6}"
-SSH_BURST="${HVS_SSH_BURST:-5}"
-ICMP_RATE="${HVS_ICMP_RATE:-10}"
-ICMP_BURST="${HVS_ICMP_BURST:-20}"
-ICMP_TIMEOUT="${HVS_ICMP_TIMEOUT:-5m}"
-SSH_TIMEOUT="${HVS_SSH_TIMEOUT:-15m}"
-SVC_TIMEOUT="${HVS_SVC_TIMEOUT:-5m}"
-SCANNER_LOG_GLOBAL_RATE="${HVS_SCANNER_LOG_GLOBAL_RATE:-30}"
-SCANNER_LOG_GLOBAL_BURST="${HVS_SCANNER_LOG_GLOBAL_BURST:-50}"
-SCANNER_LOG_TIMEOUT="${HVS_SCANNER_LOG_TIMEOUT:-1h}"
-SCANNER_LOG_SET_SIZE="${HVS_SCANNER_LOG_SET_SIZE:-16384}"
-SAFETY_DELAY="${HVS_SAFETY_DELAY:-300}"
+TCP_PORTS="${HVS_TCP_PORTS:-$(saved_setting tcp_ports 80,443,46002)}"
+UDP_PORTS="${HVS_UDP_PORTS:-$(saved_setting udp_ports 443,56000,46000)}"
+UDP_RATE="${HVS_UDP_RATE:-$(saved_setting udp_rate 200)}"
+UDP_BURST="${HVS_UDP_BURST:-$(saved_setting udp_burst 400)}"
+WHITELIST="${HVS_WHITELIST-$(saved_setting whitelist '')}"
+BLOCKLIST_FILE="${HVS_BLOCKLIST_FILE:-$(saved_setting blocklist_file "$SCRIPT_DIR/../lists/cyberok-skipa-v4.txt")}"
+SYN_RATE="${HVS_SYN_RATE:-$(saved_setting syn_rate 200)}"
+SYN_BURST="${HVS_SYN_BURST:-$(saved_setting syn_burst 400)}"
+SSH_RATE="${HVS_SSH_RATE:-$(saved_setting ssh_rate 6)}"
+SSH_BURST="${HVS_SSH_BURST:-$(saved_setting ssh_burst 5)}"
+ICMP_RATE="${HVS_ICMP_RATE:-$(saved_setting icmp_rate 10)}"
+ICMP_BURST="${HVS_ICMP_BURST:-$(saved_setting icmp_burst 20)}"
+ICMP_TIMEOUT="${HVS_ICMP_TIMEOUT:-$(saved_setting icmp_timeout 5m)}"
+SSH_TIMEOUT="${HVS_SSH_TIMEOUT:-$(saved_setting ssh_timeout 15m)}"
+SVC_TIMEOUT="${HVS_SVC_TIMEOUT:-$(saved_setting svc_timeout 5m)}"
+SCANNER_LOG_GLOBAL_RATE="${HVS_SCANNER_LOG_GLOBAL_RATE:-$(saved_setting scanner_log_global_rate 30)}"
+SCANNER_LOG_GLOBAL_BURST="${HVS_SCANNER_LOG_GLOBAL_BURST:-$(saved_setting scanner_log_global_burst 50)}"
+SCANNER_LOG_TIMEOUT="${HVS_SCANNER_LOG_TIMEOUT:-$(saved_setting scanner_log_timeout 1h)}"
+SCANNER_LOG_SET_SIZE="${HVS_SCANNER_LOG_SET_SIZE:-$(saved_setting scanner_log_set_size 16384)}"
+SAFETY_DELAY="${HVS_SAFETY_DELAY:-$(saved_setting safety_delay 300)}"
 SAFETY_CONFIRM_MARGIN=5
 DRY_RUN="${HVS_DRY_RUN:-0}"
 ASSUME_FIREWALL_OK="${HVS_ASSUME_FIREWALL_OK:-0}"
@@ -98,7 +96,7 @@ is_positive_uint() {
 }
 
 is_port() {
-  is_uint "$1" && (( 10#$1 >= 1 && 10#$1 <= 65535 ))
+  [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 ))
 }
 
 is_timeout() {
@@ -115,11 +113,10 @@ validate_port_list() {
 }
 
 validate_settings() {
-  local value_name
   is_port "$SSH_PORT" || die "SSH_PORT is invalid: $SSH_PORT"
   validate_port_list "$TCP_PORTS" HVS_TCP_PORTS
   validate_port_list "$UDP_PORTS" HVS_UDP_PORTS
-  for value_name in SYN_RATE SYN_BURST UDP_RATE UDP_BURST SSH_RATE SSH_BURST ICMP_RATE ICMP_BURST SCANNER_LOG_GLOBAL_RATE SCANNER_LOG_GLOBAL_BURST SCANNER_LOG_SET_SIZE SAFETY_DELAY; do
+  for value_name in UDP_RATE UDP_BURST SYN_RATE SYN_BURST SSH_RATE SSH_BURST ICMP_RATE ICMP_BURST SCANNER_LOG_GLOBAL_RATE SCANNER_LOG_GLOBAL_BURST SCANNER_LOG_SET_SIZE SAFETY_DELAY; do
     is_positive_uint "${!value_name}" || die "$value_name must be a positive integer"
   done
   (( 10#$SAFETY_DELAY > SAFETY_CONFIRM_MARGIN )) \
@@ -131,44 +128,29 @@ validate_settings() {
   [[ "$ASSUME_FIREWALL_OK" =~ ^[01]$ ]] || die "HVS_ASSUME_FIREWALL_OK must be 0 or 1"
 }
 
-ssh_client_ip() {
-  local ip="${SSH_CONNECTION:-}"
-  ip="${ip%% *}"
-  if [[ -z "$ip" ]]; then
-    ip="${SSH_CLIENT:-}"
-    ip="${ip%% *}"
-  fi
-  if [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$ip" == *:* ]]; then
-    [[ "$ip" != "127.0.0.1" && "$ip" != "::1" ]] && printf '%s\n' "$ip"
-  fi
-}
-
 append_whitelist_item() {
-  local item="$1"
-  [[ -n "$item" ]] || return 0
-
+  local item
+  item="$(normalize_manual_ip "$1")" || die "Invalid IPv4/IPv6 whitelist IP/CIDR: $1"
   if [[ "$item" == *:* ]]; then
-    [[ "$item" =~ ^[0-9A-Fa-f:]+(/[0-9]{1,3})?$ ]] || die "Invalid IPv6/CIDR whitelist item: $item"
-    WL6+=("${item}")
-  elif [[ "$item" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$ ]]; then
-    WL4+=("${item}")
+    WL6+=("$item")
   else
-    die "Invalid IPv4/IPv6 whitelist item: $item"
+    WL4+=("$item")
   fi
 }
 
 collect_whitelist() {
-  local item admin_ip
+  local item
   WL4=()
   WL6=()
-  for item in ${WHITELIST//,/ }; do
+  local -a entries
+  [[ "$WHITELIST" != *$'\n'* ]] || die "Invalid newline in HVS_WHITELIST"
+  read -r -a entries <<< "${WHITELIST//,/ }"
+  for item in "${entries[@]}"; do
     append_whitelist_item "$item"
   done
-  admin_ip="$(ssh_client_ip || true)"
-  if [[ -n "$admin_ip" ]]; then
-    append_whitelist_item "$admin_ip"
-    info "Auto-whitelisted current SSH client IP: $admin_ip"
-  fi
+  [[ -z "$WHITELIST" ]] || ((${#WL4[@]} + ${#WL6[@]} > 0)) \
+    || die "HVS_WHITELIST must contain at least one IPv4/IPv6 address or CIDR subnet"
+  WHITELIST="$(join_by_comma "${WL4[@]}" "${WL6[@]}")"
 }
 
 append_blocklist_item() {
@@ -202,8 +184,56 @@ is_manual_ip() {
     || [[ "$1" == *:* && "$1" =~ ^[0-9A-Fa-f:]+$ ]]
 }
 
+normalize_manual_ip() {
+  local ip="${1%%/*}" prefix=""
+  is_manual_ip "$ip" || return 1
+  if [[ "$1" == */* ]]; then
+    prefix="${1#*/}"
+    [[ "$prefix" =~ ^[0-9]{1,3}$ ]] || return 1
+  fi
+  awk -v ip="$ip" -v prefix="$prefix" 'BEGIN {
+    ipv6=index(ip, ":") > 0
+    width=(ipv6 ? 16 : 8)
+    groups=(ipv6 ? 8 : 4)
+    max_prefix=width*groups
+    if (prefix == "") prefix=max_prefix
+    if (prefix > max_prefix) exit 1
+    if (ipv6) {
+      halves=split(tolower(ip), side, "::")
+      if (halves > 2) exit 1
+      left=(side[1] == "" ? 0 : split(side[1], head, ":"))
+      right=(halves == 2 && side[2] != "" ? split(side[2], tail, ":") : 0)
+      zeros=8-left-right
+      if ((halves == 1 && zeros != 0) || (halves == 2 && zeros < 1)) exit 1
+      for (i=1; i<=left; i++) parts[++count]=head[i]
+      for (i=1; i<=zeros; i++) parts[++count]="0"
+      for (i=1; i<=right; i++) parts[++count]=tail[i]
+    } else split(ip, parts, /[.]/)
+    for (i=1; i<=groups; i++) {
+      if (ipv6) {
+        if (parts[i] !~ /^[0-9a-f]+$/ || length(parts[i]) > 4) exit 1
+        value=0
+        for (j=1; j<=length(parts[i]); j++)
+          value=value*16+index("0123456789abcdef", substr(parts[i], j, 1))-1
+      } else {
+        value=parts[i]+0
+        if (value > 255) exit 1
+      }
+      bits=prefix-(i-1)*width
+      if (bits < 0) bits=0
+      if (bits > width) bits=width
+      step=2^(width-bits)
+      value=int(value/step)*step
+      if (ipv6) printf "%s%x", (i == 1 ? "" : ":"), value
+      else printf "%s%d", (i == 1 ? "" : "."), value
+    }
+    if (prefix < max_prefix) printf "/%d", prefix
+    print ""
+  }'
+}
+
 collect_manual_blocklist() {
-  local line
+  local line normalized
   MANUAL4=()
   MANUAL6=()
   [[ -e "$MANUAL_BLOCKLIST_FILE" || -L "$MANUAL_BLOCKLIST_FILE" ]] || return 0
@@ -215,7 +245,8 @@ collect_manual_blocklist() {
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -n "$line" ]] || continue
-    is_manual_ip "$line" || die "Invalid manual blocklist IP: $line"
+    normalized="$(normalize_manual_ip "$line")" || die "Invalid manual blocklist IP/CIDR: $line"
+    line="$normalized"
     if [[ "$line" == *:* ]]; then MANUAL6+=("$line"); else MANUAL4+=("$line"); fi
   done < "$MANUAL_BLOCKLIST_FILE"
 }
@@ -288,11 +319,15 @@ $(set_elements_block "$bl4")
 
     set manual_blocklist_v4 {
         type ipv4_addr
+        flags interval
+        auto-merge
 $(set_elements_block "$manual4")
     }
 
     set manual_blocklist_v6 {
         type ipv6_addr
+        flags interval
+        auto-merge
 $(set_elements_block "$manual6")
     }
 
@@ -322,13 +357,18 @@ $(set_elements_block "$manual6")
     chain prerouting {
         type filter hook prerouting priority raw; policy accept;
 
+        ip saddr @manual_blocklist_v4 counter drop
+        ip6 saddr @manual_blocklist_v6 counter drop
+$(if [[ -n "$WHITELIST" ]]; then cat <<'RULES'
+        iifname != "lo" udp dport 443 fib daddr type local ip saddr != @whitelist_v4 counter drop comment "hysteria-whitelist"
+        iifname != "lo" udp dport 443 fib daddr type local ip6 saddr != @whitelist_v6 counter drop comment "hysteria-whitelist"
+RULES
+fi)
         ip saddr @scanner_blocklist_v4 meta l4proto { tcp, udp } ip saddr . meta l4proto . th dport != @scanner_port4 limit name "scanner_log_all" add @scanner_port4 { ip saddr . meta l4proto . th dport timeout $SCANNER_LOG_TIMEOUT } log prefix "$SCANNER_LOG_TAG " level info
         ip saddr @scanner_blocklist_v4 meta l4proto { tcp, udp } ip saddr . meta l4proto . th dport @scanner_port4 update @scanner_port4 { ip saddr . meta l4proto . th dport timeout $SCANNER_LOG_TIMEOUT }
         ip saddr @scanner_blocklist_v4 meta l4proto != { tcp, udp } ip saddr . meta l4proto != @scanner_proto4 limit name "scanner_log_all" add @scanner_proto4 { ip saddr . meta l4proto timeout $SCANNER_LOG_TIMEOUT } log prefix "$SCANNER_LOG_TAG " level info
         ip saddr @scanner_blocklist_v4 meta l4proto != { tcp, udp } ip saddr . meta l4proto @scanner_proto4 update @scanner_proto4 { ip saddr . meta l4proto timeout $SCANNER_LOG_TIMEOUT }
         ip saddr @scanner_blocklist_v4 counter drop
-        ip saddr @manual_blocklist_v4 counter drop
-        ip6 saddr @manual_blocklist_v6 counter drop
     }
 
     chain input {
@@ -342,9 +382,6 @@ $(set_elements_block "$manual6")
 
         ct state established,related accept
         ct state invalid drop
-
-        ip saddr @whitelist_v4 accept
-        ip6 saddr @whitelist_v6 accept
 
         tcp flags & (fin|syn|rst|psh|ack|urg) == 0x0 jump bad_tcp_flags
         tcp flags & (fin|syn|rst|psh|ack|urg) == (fin|syn|rst|psh|ack|urg) jump bad_tcp_flags
@@ -387,6 +424,32 @@ $(set_elements_block "$manual6")
     }
 }
 EOF
+}
+
+generate_manual_ruleset() {
+  awk -v manual4="$(join_by_comma "${MANUAL4[@]}")" -v manual6="$(join_by_comma "${MANUAL6[@]}")" '
+    /^    set manual_blocklist_v[46] \{/ {
+      family=substr($2, length($2), 1)
+      seen[family]=1
+      print
+      print "        type ipv" family "_addr"
+      print "        flags interval"
+      print "        auto-merge"
+      elements=(family == 4 ? manual4 : manual6)
+      if (elements != "") print "        elements = { " elements " }"; else print ""
+      skipping=1
+      next
+    }
+    /^        ip6? saddr @manual_blocklist_v[46] counter drop$/ { next }
+    /^        (iifname != "lo" udp dport 443 |ip saddr @scanner_blocklist_v4 )/ && !manual_rules_inserted {
+      print "        ip saddr @manual_blocklist_v4 counter drop"
+      print "        ip6 saddr @manual_blocklist_v6 counter drop"
+      manual_rules_inserted=1
+    }
+    skipping && /^    \}/ { skipping=0 }
+    !skipping { print }
+    END { if (!seen[4] || !seen[6] || !manual_rules_inserted) exit 1 }
+  ' "$NFT_FILE" > "$1"
 }
 
 write_service() {
@@ -450,7 +513,7 @@ arm_safety() {
 
   info "Arming firewall safety timer for ${SAFETY_DELAY}s"
   if [[ -n "${ROLLBACK_FILE:-}" ]]; then
-    rollback_command=(/bin/sh -c '/usr/sbin/nft delete table inet "$1" 2>/dev/null || true; /usr/sbin/nft -f "$2" && rm -f "$2"' _ "$TABLE_NAME" "$ROLLBACK_FILE")
+    rollback_command=(/bin/sh -c '/usr/sbin/nft -f "$1" && rm -f "$1"' _ "$ROLLBACK_FILE")
   else
     rollback_command=(/usr/sbin/nft delete table inet "$TABLE_NAME")
   fi
@@ -471,7 +534,10 @@ arm_safety() {
 capture_rollback() {
   local rollback_file
   rollback_file="$(mktemp "$STATE_DIR/firewall.rollback.XXXXXX.nft")"
-  if nft list table inet "$TABLE_NAME" > "$rollback_file" 2>/dev/null; then
+  if {
+    printf 'add table inet %s\ndelete table inet %s\n' "$TABLE_NAME" "$TABLE_NAME" \
+      && nft list table inet "$TABLE_NAME"
+  } > "$rollback_file" 2>/dev/null; then
     ROLLBACK_FILE="$rollback_file"
     info "Saved current firewall rules for rollback"
   else
@@ -499,16 +565,18 @@ restore_rollback() {
     info "Safety timer already restored the previous firewall rules"
     return 0
   fi
-  delete_table_if_present
   if [[ -n "${ROLLBACK_FILE:-}" && -f "$ROLLBACK_FILE" ]]; then
-    nft -f "$ROLLBACK_FILE"
+    nft -f "$ROLLBACK_FILE" || return 1
     ok "Previous firewall rules restored"
   else
+    delete_table_if_present
     info "No previous firewall rules to restore"
   fi
 }
 
 install_dependencies() {
+  command -v nft >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && return 0
+
   export DEBIAN_FRONTEND=noninteractive
   apt-get install -y nftables iproute2
 }
@@ -517,7 +585,7 @@ new_apply_file() {
   if [[ "$DRY_RUN" == "1" ]]; then
     mktemp "${TMPDIR:-/tmp}/hysteria-vps-firewall.XXXXXX.nft"
   else
-    install -d -m 0755 "$STATE_DIR"
+    install -d -m 0700 "$STATE_DIR"
     mktemp "$STATE_DIR/firewall.apply.XXXXXX.nft"
   fi
 }
@@ -526,13 +594,123 @@ validation_table_name() {
   printf 'hvs_fw_check_%s\n' "$RANDOM"
 }
 
+persist_firewall() {
+  local apply_file="$1" preserve_rules="${2:-0}" backup_dir file enabled=0
+  local files=("$SERVICE_FILE" "$NFT_FILE" "$STATE_DIR/firewall.state")
+  if [[ "$preserve_rules" == 1 ]]; then files+=("$CONF_DIR/manual-blocklist.txt"); fi
+  backup_dir="$(mktemp -d "$STATE_DIR/firewall.persist.XXXXXX")" || return 1
+  for file in "${files[@]}"; do
+    if [[ -e "$file" ]]; then cp -p -- "$file" "$backup_dir/${file##*/}" || return 1; fi
+  done
+  if systemctl is-enabled --quiet hysteria-vps-firewall.service; then enabled=1; fi
+
+  if write_service \
+    && systemctl daemon-reload \
+    && install -d -m 0755 "$CONF_DIR" \
+    && install -m 0644 "$apply_file" "$NFT_FILE" \
+    && systemctl enable --now hysteria-vps-firewall.service \
+    && { [[ "$preserve_rules" == 1 ]] || cat > "$STATE_DIR/firewall.state" <<EOF
+installed_at=$(date -Is)
+ssh_port=$SSH_PORT
+tcp_ports=$TCP_PORTS
+udp_ports=$UDP_PORTS
+wdtt_port=$WDTT_PORT
+wdtt_wg_port=$WDTT_WG_PORT
+csqtt_peer_port=$CSQTT_PEER_PORT
+csqtt_web_port=$CSQTT_WEB_PORT
+udp_rate=$UDP_RATE
+udp_burst=$UDP_BURST
+whitelist=$WHITELIST
+blocklist_file=$BLOCKLIST_FILE
+blocklist_entries=${#BL4[@]}
+syn_rate=$SYN_RATE
+syn_burst=$SYN_BURST
+ssh_rate=$SSH_RATE
+ssh_burst=$SSH_BURST
+icmp_rate=$ICMP_RATE
+icmp_burst=$ICMP_BURST
+icmp_timeout=$ICMP_TIMEOUT
+ssh_timeout=$SSH_TIMEOUT
+svc_timeout=$SVC_TIMEOUT
+scanner_log_global_rate=$SCANNER_LOG_GLOBAL_RATE
+scanner_log_global_burst=$SCANNER_LOG_GLOBAL_BURST
+scanner_log_timeout=$SCANNER_LOG_TIMEOUT
+scanner_log_set_size=$SCANNER_LOG_SET_SIZE
+safety_delay=$SAFETY_DELAY
+nft_file=$NFT_FILE
+service=hysteria-vps-firewall.service
+EOF
+    } \
+    && { [[ "$preserve_rules" == 0 ]] || mv -f -- "$PENDING_MANUAL_FILE" "$CONF_DIR/manual-blocklist.txt"; }
+  then
+    rm -f -- "$backup_dir"/* && rmdir -- "$backup_dir" || true
+    return 0
+  fi
+
+  for file in "${files[@]}"; do
+    if [[ -f "$backup_dir/${file##*/}" ]]; then
+      cp -p -- "$backup_dir/${file##*/}" "$file" || warn "Could not restore $file"
+    else
+      rm -f -- "$file" || warn "Could not remove incomplete $file"
+    fi
+  done
+  if [[ "$enabled" == 0 ]]; then systemctl disable hysteria-vps-firewall.service >/dev/null 2>&1 || true; fi
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  warn "Firewall persistence failed; previous files backed up in $backup_dir"
+  return 1
+}
+
+# Docker publishes csqtt25 via DNAT/FORWARD. Never expose its local panel
+# or WDTT's internal WireGuard socket in the host input chain.
+configure_stack_ports() {
+  local previous_web previous_peer previous_wdtt
+  # shellcheck source=scripts/stack-ports.sh
+  source "$SCRIPT_DIR/stack-ports.sh"
+  load_stack_ports "$SSH_PORT"
+  previous_web="$(saved_stack_port csqtt_web_port 46002)"
+  previous_peer="$(saved_stack_port csqtt_peer_port 46000)"
+  previous_wdtt="$(saved_stack_port wdtt_port 56000)"
+  if [[ -z "${HVS_TCP_PORTS:-}" ]]; then
+    TCP_PORTS="$(remap_service_ports "$(saved_setting tcp_ports "80,443,$previous_web")" \
+      "$previous_web" "$CSQTT_WEB_PORT")"
+  fi
+  if [[ -z "${HVS_UDP_PORTS:-}" ]]; then
+    UDP_PORTS="$(remap_service_ports "$(saved_setting udp_ports "443,$previous_wdtt,$previous_peer")" \
+      "$previous_wdtt" "$WDTT_PORT" "$previous_peer" "$CSQTT_PEER_PORT")"
+  fi
+  [[ ",$TCP_PORTS," != *",$CSQTT25_WEB_PORT,"* ]] || die "CSQTT 2.5.0 panel must stay local"
+  [[ ",$UDP_PORTS," != *",$WDTT_WG_PORT,"* ]] || die "WDTT WireGuard port must stay private"
+}
+
+# Only migrate entries that were open. Preserve exclusions and extra ports,
+# even when two services exchange their port numbers.
+remap_service_ports() {
+  local saved="$1" result="" port
+  shift
+  validate_port_list "$saved" "Saved ports"
+  for port in ${saved//,/ }; do
+    if [[ "$port" == "$1" ]]; then
+      port="$2"
+    elif [[ "$port" == "${3:-}" ]]; then
+      port="$4"
+    fi
+    if [[ ",$result," != *",$port,"* ]]; then
+      result+="${result:+,}$port"
+    fi
+  done
+  printf '%s\n' "$result"
+}
+
 apply_firewall() {
-  local answer applied_config apply_file confirmation_timeout firewall_confirmed validation_table
+  local answer applied_config apply_file confirmation_timeout firewall_confirmed validation_table preserve_rules="${1:-0}"
 
   require_root
+  if [[ "$preserve_rules" == 0 ]]; then configure_stack_ports; fi
   validate_settings
-  collect_whitelist
-  collect_blocklist
+  if [[ "$preserve_rules" == 0 ]]; then
+    collect_whitelist
+    collect_blocklist
+  fi
   collect_manual_blocklist
   if [[ "$DRY_RUN" == "1" ]]; then
     command -v nft >/dev/null 2>&1 || die "nft command is required for dry-run validation"
@@ -542,13 +720,17 @@ apply_firewall() {
   apply_file="$(new_apply_file)"
   APPLY_FILE="$apply_file"
 
-  validation_table="$(validation_table_name)"
-  generate_ruleset "$apply_file" "$validation_table"
+  if [[ "$preserve_rules" == 1 ]]; then
+    generate_manual_ruleset "$apply_file"
+  else
+    validation_table="$(validation_table_name)"
+    generate_ruleset "$apply_file" "$validation_table"
+  fi
 
   nft -c -f "$apply_file"
   ok "nftables rules validated: $apply_file"
 
-  generate_ruleset "$apply_file" "$TABLE_NAME" 1
+  if [[ "$preserve_rules" == 0 ]]; then generate_ruleset "$apply_file" "$TABLE_NAME" 1; fi
 
   if [[ "$DRY_RUN" == "1" ]]; then
     rm -f "$apply_file"
@@ -570,6 +752,7 @@ apply_firewall() {
   ok "Firewall applied with table inet $TABLE_NAME"
   applied_config="$(firewall_config_snapshot)" \
     || die "Could not record the applied firewall configuration"
+  show_firewall_policy "$applied_config"
 
   firewall_confirmed=0
   if [[ "$ASSUME_FIREWALL_OK" == "1" ]]; then
@@ -582,7 +765,7 @@ apply_firewall() {
       warn "Firewall confirmation timed out"
     fi
     if [[ ! "$answer" =~ ^[Yy]$ ]]; then
-      warn "Safety timer remains armed and will restore the previous firewall after ${SAFETY_DELAY}s"
+      warn "Safety timer is still armed and will restore the previous firewall after ${SAFETY_DELAY}s"
     fi
   else
     answer=""
@@ -599,27 +782,14 @@ apply_firewall() {
   fi
 
   if [[ "$firewall_confirmed" == "1" ]]; then
-    install -d -m 0755 "$CONF_DIR"
-    install -m 0644 "$apply_file" "$NFT_FILE"
-    write_service
-    systemctl daemon-reload
-    systemctl enable --now hysteria-vps-firewall.service
+    if ! persist_firewall "$apply_file" "$preserve_rules"; then
+      warn "Could not save firewall persistence; restoring the previous rules"
+      restore_rollback
+      remove_rollback_file
+      return 1
+    fi
     rm -f "$apply_file"
     APPLY_FILE=""
-    cat > "$STATE_DIR/firewall.state" <<EOF
-installed_at=$(date -Is)
-ssh_port=$SSH_PORT
-tcp_ports=$TCP_PORTS
-udp_ports=$UDP_PORTS
-blocklist_file=$BLOCKLIST_FILE
-blocklist_entries=${#BL4[@]}
-scanner_log_global_rate=$SCANNER_LOG_GLOBAL_RATE
-scanner_log_global_burst=$SCANNER_LOG_GLOBAL_BURST
-scanner_log_timeout=$SCANNER_LOG_TIMEOUT
-scanner_log_set_size=$SCANNER_LOG_SET_SIZE
-nft_file=$NFT_FILE
-service=hysteria-vps-firewall.service
-EOF
     disarm_safety
     remove_rollback_file
     ok "Firewall persistence enabled and safety timer disarmed"
@@ -652,9 +822,35 @@ delete_firewall() {
   ok "Firewall removed"
 }
 
+show_firewall_policy() {
+  local rules="$1" family
+  if [[ "$rules" == *'comment "hysteria-whitelist"'* ]]; then
+    info "Hysteria UDP 443: whitelist sources only"
+    for family in 4 6; do
+      info "Allowed Hysteria IPv$family sources:"
+      nft -s list set inet "$TABLE_NAME" "whitelist_v$family" | awk '
+        /elements =/ { found=1; printing=1 }
+        printing { print }
+        printing && /}/ { printing=0 }
+        END { if (!found) print "        (none)" }
+      '
+    done
+  elif [[ "$rules" == *'saddr @whitelist_v4 accept'* ]]; then
+    warn "Legacy trusted-IP rules; run apply to migrate, passing HVS_WHITELIST explicitly if needed"
+  else
+    info "Hysteria UDP 443 source whitelist: disabled (public mode)"
+  fi
+  printf '%s\n' "$rules" | awk '/log prefix "\[hysteria-vps ssh-flood\]/ && !found {
+    printf "[*] SSH TCP %s: independent of Hysteria whitelist; blocklists and SSH rate limits apply\n", $3
+    found=1
+  }'
+}
+
 status_firewall() {
-  if nft list table inet "$TABLE_NAME" >/dev/null 2>&1; then
-    nft list table inet "$TABLE_NAME"
+  local rules
+  if rules="$(nft list table inet "$TABLE_NAME" 2>/dev/null)"; then
+    show_firewall_policy "$rules"
+    printf '%s\n' "$rules"
   else
     warn "Firewall table inet $TABLE_NAME is not active"
     return 1
@@ -674,10 +870,10 @@ manual_blocklist() {
     return 0
   fi
 
-  is_manual_ip "$ip" || die "Expected one IPv4 or IPv6 address (no CIDR): $ip"
+  ip="$(normalize_manual_ip "$ip")" || die "Expected one IPv4/IPv6 address or CIDR subnet: ${2:-}"
   [[ "$DRY_RUN" == 0 ]] || die "Manual blocklist changes do not support dry-run"
   for item in "${MANUAL4[@]}" "${MANUAL6[@]}"; do
-    [[ "${item,,}" == "${ip,,}" ]] && found=1
+    [[ "$item" == "$ip" ]] && found=1
   done
   if [[ "$action" == add && "$found" == 1 ]]; then
     info "Already manually blocked: $ip"
@@ -696,14 +892,13 @@ manual_blocklist() {
   candidate="$(mktemp "$CONF_DIR/manual-blocklist.XXXXXX")"
   PENDING_MANUAL_FILE="$candidate"
   for item in "${MANUAL4[@]}" "${MANUAL6[@]}"; do
-    if [[ "$action" == remove && "${item,,}" == "${ip,,}" ]]; then continue; fi
+    if [[ "$action" == remove && "$item" == "$ip" ]]; then continue; fi
     printf '%s\n' "$item" >> "$candidate"
   done
   if [[ "$action" == add ]]; then printf '%s\n' "$ip" >> "$candidate"; fi
 
   MANUAL_BLOCKLIST_FILE="$candidate"
-  apply_firewall
-  mv -f -- "$candidate" "$CONF_DIR/manual-blocklist.txt"
+  apply_firewall 1
   PENDING_MANUAL_FILE=""
   ok "Manual blocklist updated: $ip"
 }
@@ -776,9 +971,9 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     delete) delete_firewall ;;
     status) status_firewall ;;
     scanners-hits) scanners_hits ;;
-    block) [[ $# -eq 2 ]] || die "Usage: $0 block IP"; manual_blocklist add "$2" ;;
-    unblock) [[ $# -eq 2 ]] || die "Usage: $0 unblock IP"; manual_blocklist remove "$2" ;;
+    block) [[ $# -eq 2 ]] || die "Usage: $0 block IP[/PREFIX]"; manual_blocklist add "$2" ;;
+    unblock) [[ $# -eq 2 ]] || die "Usage: $0 unblock IP[/PREFIX]"; manual_blocklist remove "$2" ;;
     blocklist) [[ $# -eq 1 ]] || die "Usage: $0 blocklist"; manual_blocklist list ;;
-    *) die "Usage: $0 [apply|delete|status|scanners-hits|block IP|unblock IP|blocklist]" ;;
+    *) die "Usage: $0 [apply|delete|status|scanners-hits|block IP[/PREFIX]|unblock IP[/PREFIX]|blocklist]" ;;
   esac
 fi

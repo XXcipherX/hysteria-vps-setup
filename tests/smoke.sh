@@ -119,7 +119,7 @@ HVS_STATE_DIR="$TMP_DIR" HVS_TCP_PORTS="" HVS_UDP_PORTS="" bash -c '
   source scripts/firewall.sh
   [[ "$TCP_PORTS" == "80,443,49152" && "$UDP_PORTS" == "443,49153,49154" ]]
 '
-grep -Fq 'iifname "csqtt1" ip saddr 10.66.67.0/24 accept' scripts/firewall.sh
+grep -Fq 'iifname { "csqtt1", "wdtt0" } counter drop' scripts/firewall.sh
 grep -Fq 'systemctl enable --now hysteria-vps-firewall.service' scripts/firewall.sh
 grep -Fq 'UDP_RATE="${HVS_UDP_RATE:-$(saved_setting udp_rate 200)}"' scripts/firewall.sh
 grep -Fq 'UDP_BURST="${HVS_UDP_BURST:-$(saved_setting udp_burst 400)}"' scripts/firewall.sh

@@ -135,7 +135,9 @@ tcp_connect 192.0.2.1 46002 || fail "CSQTT web panel port is unreachable"
 if tcp_connect 192.0.2.1 8080; then
   fail "unlisted TCP port is reachable"
 fi
-tcp_connect 10.66.67.1 8080 || fail "CSQTT tunnel traffic to the host is blocked"
+for port in 80 8080; do
+  if tcp_connect 10.66.67.1 "$port"; then fail "tunnel exposed host TCP/$port"; fi
+done
 if ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" forward >/dev/null 2>&1; then
   fail "forward chain must remain available to WDTT and CSQTT"
 fi

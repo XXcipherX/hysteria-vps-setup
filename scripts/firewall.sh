@@ -375,7 +375,7 @@ fi)
         type filter hook input priority filter; policy drop;
 
         iif lo accept
-        iifname "csqtt1" ip saddr 10.66.67.0/24 accept
+        iifname { "csqtt1", "wdtt0" } counter drop
 
         meta nfproto ipv4 udp sport 67 udp dport 68 accept
         meta nfproto ipv6 udp sport 547 udp dport 546 accept

@@ -109,6 +109,10 @@ apply_profile() {
   require_root
   validate_settings
 
+  if [[ -f /opt/csqtt-docker/.env ]] && (( 10#$UDP_BUFFER_BYTES < 33554432 )); then
+    warn "Using the shared host minimum of 32 MiB"
+    UDP_BUFFER_BYTES=33554432
+  fi
   previous_rmem="$(read_state_value previous_rmem_max 2>/dev/null || current_sysctl net.core.rmem_max)"
   previous_wmem="$(read_state_value previous_wmem_max 2>/dev/null || current_sysctl net.core.wmem_max)"
   previous_backlog="$(read_state_value previous_netdev_max_backlog 2>/dev/null || current_sysctl net.core.netdev_max_backlog)"
@@ -161,8 +165,22 @@ EOF
 }
 
 restore_sysctl() {
-  local key="$1" state_key="$2" value
+  local key="$1" state_key="$2" value applied
   value="$(read_state_value "$state_key" 2>/dev/null || true)"
+  applied="$(read_state_value "${state_key#previous_}" 2>/dev/null || true)"
+  case "$key" in
+    net.core.rmem_max|net.core.wmem_max)
+      applied="$(read_state_value udp_buffer_bytes 2>/dev/null || true)"
+      if [[ -f /opt/csqtt-docker/.env ]] && is_uint "$value" && (( 10#$value < 33554432 )); then
+        value=33554432
+      fi ;;
+    net.ipv4.udp_rmem_min|net.ipv4.udp_wmem_min)
+      applied="$(read_state_value udp_min_bytes 2>/dev/null || true)" ;;
+  esac
+  if [[ "$(current_sysctl "$key")" != "$applied" ]]; then
+    warn "Leaving independently modified $key unchanged"
+    return 0
+  fi
   if is_uint "$value"; then
     sysctl -w "$key=$value" >/dev/null || warn "Could not restore $key"
   fi

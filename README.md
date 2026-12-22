@@ -396,6 +396,8 @@ sudo bash scripts/optimize.sh delete
 | `HVS_STATE_DIR` | `/var/lib/hysteria-vps-setup` | Директория состояния |
 
 Допустимый диапазон `HVS_UDP_BUFFER_BYTES` — от 1 MiB до 1 GiB.
+При наличии `/opt/csqtt-docker/.env` применяется минимум 32 MiB, в том числе
+при удалении профиля. Удаление сохраняет значения, изменённые после настройки.
 
 ## Ядро XanMod
 

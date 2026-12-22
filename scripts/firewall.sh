@@ -371,6 +371,13 @@ fi)
         ip saddr @scanner_blocklist_v4 counter drop
     }
 
+    chain published_udp {
+        type filter hook prerouting priority -110; policy accept;
+
+        meta nfproto ipv4 iifname != "lo" udp dport ${CSQTT25_PEER_PORT:-46010} fib daddr type local ct state new meter peer4 { ip saddr timeout $SVC_TIMEOUT limit rate $UDP_RATE/second burst $UDP_BURST packets } accept
+        meta nfproto ipv4 iifname != "lo" udp dport ${CSQTT25_PEER_PORT:-46010} fib daddr type local ct state new counter drop
+    }
+
     chain input {
         type filter hook input priority filter; policy drop;
 
@@ -679,6 +686,7 @@ configure_stack_ports() {
       "$previous_wdtt" "$WDTT_PORT" "$previous_peer" "$CSQTT_PEER_PORT")"
   fi
   [[ ",$TCP_PORTS," != *",$CSQTT25_WEB_PORT,"* ]] || die "CSQTT 2.5.0 panel must stay local"
+  [[ ",$UDP_PORTS," != *",$CSQTT25_PEER_PORT,"* ]] || die "Published UDP port belongs to Docker"
   [[ ",$UDP_PORTS," != *",$WDTT_WG_PORT,"* ]] || die "WDTT WireGuard port must stay private"
 }
 

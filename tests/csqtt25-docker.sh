@@ -92,6 +92,7 @@ PY
   (
     HVS_STATE_DIR="$TMP_ROOT/state"
     HVS_CONF_DIR="$TMP_ROOT/conf"
+    HVS_UDP_RATE=1 HVS_UDP_BURST=4
     HVS_WHITELIST=203.0.113.1
     cd "$ROOT"
     source scripts/firewall.sh
@@ -112,15 +113,18 @@ PY
   docker exec csqtt25 iptables -I INPUT -s 192.0.2.2 -p udp --dport 46010
   ip netns exec hvs-peer python3 - <<'PY'
 import socket
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-    sock.sendto(b"probe", ("192.0.2.1", 46010))
+for port in range(41000, 41012):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("192.0.2.2", port))
+        sock.sendto(b"probe", ("192.0.2.1", 46010))
 for port in (80, 443, 46002):
     socket.create_connection(("192.0.2.1", port), timeout=2).close()
 with socket.socket() as sock:
     sock.settimeout(1)
     assert sock.connect_ex(("192.0.2.1", 46012)) != 0
 PY
-  docker exec csqtt25 iptables -nvxL INPUT | awk '/192\.0\.2\.2/ && /dpt:46010/ && $1 > 0 {ok=1} END {exit !ok}'
+  docker exec csqtt25 iptables -nvxL INPUT | awk '/192\.0\.2\.2/ && /dpt:46010/ && $1 > 0 && $1 < 12 {ok=1} END {exit !ok}'
+  nft list chain inet hysteria_vps_filter published_udp | grep -Eq 'counter packets [1-9][0-9]* .* drop'
   curl --noproxy '*' -ksS --max-time 5 https://127.0.0.1:46012/ >/dev/null
   HVS_E2E_SERVER_PORT=443 bash "$ROOT/tests/hysteria-v2-e2e.sh"
   kill -0 "$listener_pid"

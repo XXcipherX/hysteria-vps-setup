@@ -157,27 +157,98 @@ UDP_COUNT="$(<"$UDP_RESULT")"
 [[ "$UDP_COUNT" =~ ^[0-9]+$ && "$UDP_COUNT" -ge 1 && "$UDP_COUNT" -lt 10 ]] \
   || fail "UDP new-flow limiter received $UDP_COUNT of 10 packets"
 
-printf '%s\n' '192.0.2.2' '2001:db8::2' > "$MANUAL_BLOCKLIST_FILE"
+apply_whitelist() {
+  WHITELIST="$1"
+  collect_whitelist
+  generate_ruleset "$NFT_FILE" "$TABLE_NAME" 1
+  ip netns exec "$SERVER_NS" nft -f "$NFT_FILE"
+}
+
+# Probe both families with real datagrams, including after clearing the list.
+udp_probe() {
+  local expected="$1" pid
+  rm -f "$TMP_DIR/ready"
+  ip netns exec "$SERVER_NS" python3 - "$TMP_DIR/ready" "$expected" <<'PY' &
+import pathlib, selectors, socket, sys
+poll = selectors.DefaultSelector()
+for family, addr in [(socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")]:
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.bind((addr, 443))
+    poll.register(sock, selectors.EVENT_READ)
+pathlib.Path(sys.argv[1]).touch()
+seen = []
+while events := poll.select(1):
+    for key, _ in events:
+        seen.append(key.fileobj.recv(16).decode())
+assert "".join(sorted(seen)) == sys.argv[2], seen
+PY
+  pid=$!
+  wait_for_listener test -f "$TMP_DIR/ready" || fail "UDP probe failed to start"
+  ip netns exec "$CLIENT_NS" python3 - <<'PY'
+import socket
+for family, addr, data in [(socket.AF_INET, "192.0.2.1", b"4"), (socket.AF_INET6, "2001:db8::1", b"6")]:
+    with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.sendto(data, (addr, 443))
+PY
+  wait "$pid" || fail "wrong UDP 443 whitelist policy"
+}
+
+apply_whitelist '192.0.2.127/25'
+udp_probe 4
+tcp6_connect 2001:db8::1 443 || fail "UDP whitelist restricted TCP 443"
+if tcp_connect 192.0.2.1 8080; then fail "whitelist opened an unrelated port"; fi
+apply_whitelist '2001:db8::ffff/65'
+udp_probe 6
+tcp_connect 192.0.2.1 80 || fail "UDP whitelist restricted HTTP"
+apply_whitelist ''
+udp_probe 46
+
+printf '%s\n' '192.0.2.127/25' '192.0.2.2' '2001:db8::ffff/65' '2001:db8::2' '198.51.100.2' > "$MANUAL_BLOCKLIST_FILE"
 collect_manual_blocklist
 generate_ruleset "$TMP_DIR/manual.nft" "$TABLE_NAME" 1
 ip netns exec "$SERVER_NS" nft -c -f "$TMP_DIR/manual.nft"
 ip netns exec "$SERVER_NS" nft -f "$TMP_DIR/manual.nft"
 if tcp_connect 192.0.2.1 80 || tcp6_connect 2001:db8::1 443; then
-  fail "manually blocked IP reached an allowed TCP service"
+  fail "manually blocked subnet reached an allowed TCP service"
 fi
-ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" prerouting \
-  | grep -Eq '@manual_blocklist_v4 counter packets [1-9][0-9]* bytes' \
+# Capture the whole chain before grep -q can close the pipe on nft.
+PREROUTING="$(ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" prerouting)"
+grep -Eq '@manual_blocklist_v4 counter packets [1-9][0-9]* bytes' <<< "$PREROUTING" \
   || fail "manual IPv4 drop counter did not increase"
-ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" prerouting \
-  | grep -Eq '@manual_blocklist_v6 counter packets [1-9][0-9]* bytes' \
+grep -Eq '@manual_blocklist_v6 counter packets [1-9][0-9]* bytes' <<< "$PREROUTING" \
   || fail "manual IPv6 drop counter did not increase"
 
 ip -n "$CLIENT_NS" address del 192.0.2.2/24 dev "$CLIENT_LINK"
+ip -n "$CLIENT_NS" address add 192.0.2.130/24 dev "$CLIENT_LINK"
+tcp_connect 192.0.2.1 80 || fail "manual subnet blocked an address outside its prefix"
+ip -n "$CLIENT_NS" address del 192.0.2.130/24 dev "$CLIENT_LINK"
+if tcp_connect 198.51.100.1 80; then
+  fail "overlapping manual/scanner blocklist source reached an allowed TCP service"
+fi
+SCANNER_SET="$(ip netns exec "$SERVER_NS" nft list set inet "$TABLE_NAME" scanner_port4)"
+if [[ "$SCANNER_SET" == *'198.51.100.2'* ]]; then
+  fail "manual block was logged as scanner activity"
+fi
+ip netns exec "$SERVER_NS" nft delete element inet "$TABLE_NAME" manual_blocklist_v4 '{ 198.51.100.2 }'
 if tcp_connect 198.51.100.1 80; then
   fail "scanner blocklist source reached an allowed TCP service"
 fi
-ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" prerouting \
-  | grep -Eq '@scanner_blocklist_v4 counter packets [1-9][0-9]* bytes' \
+PREROUTING="$(ip netns exec "$SERVER_NS" nft list chain inet "$TABLE_NAME" prerouting)"
+grep -Eq '@scanner_blocklist_v4 counter packets [1-9][0-9]* bytes' <<< "$PREROUTING" \
   || fail "scanner blocklist drop counter did not increase"
+
+nft() { ip netns exec "$SERVER_NS" nft "$@"; }
+capture_rollback
+printf 'invalid nft input\n' >> "$ROLLBACK_FILE"
+if restore_rollback >/dev/null 2>&1; then fail "invalid rollback was accepted"; fi
+MANUAL_SET="$(nft list set inet "$TABLE_NAME" manual_blocklist_v4)"
+[[ "$MANUAL_SET" == *'192.0.2.0/25'* ]] \
+  || fail "failed rollback removed the active rules"
+sed -i '$d' "$ROLLBACK_FILE"
+nft delete table inet "$TABLE_NAME"
+restore_rollback
+MANUAL_SET="$(nft list set inet "$TABLE_NAME" manual_blocklist_v4)"
+[[ "$MANUAL_SET" == *'192.0.2.0/25'* ]] \
+  || fail "rollback did not restore the previous rules"
 
 echo "FIREWALL NETNS: OK"

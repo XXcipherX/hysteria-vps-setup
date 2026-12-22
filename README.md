@@ -102,10 +102,26 @@ hardening установщик:
 
 Firewall создаёт только отдельную таблицу `inet hysteria_vps_filter`, не
 очищая чужие правила nftables. Он разрешает loopback, established/related,
-текущий SSH client IP, выбранный SSH-порт, `80/tcp`, `443/tcp`, `443/udp` и
+выбранный SSH-порт, `80/tcp`, `443/tcp`, `443/udp` и
 необходимый ICMP/ICMPv6. Для SSH и новых TCP-соединений действуют per-IP rate
 limits. Входящий и пересылаемый трафик по умолчанию блокируется, исходящий —
 разрешён.
+
+При повторном `apply` сохраняются порты, лимиты, таймеры, путь к списку
+сканеров и `HVS_WHITELIST`. Чтобы ограничить доступ к Hysteria на `443/udp`,
+задайте разрешённые IPv4/IPv6 или подсети через запятую. Если указана только
+одна семья адресов, для другой доступ закрыт. TCP-порты и остальные UDP-порты
+сохраняют свои правила. Лимиты и блокировки действуют и для разрешённых адресов.
+
+```bash
+sudo HVS_WHITELIST='203.0.113.0/24,2001:db8::10' bash scripts/firewall.sh apply
+sudo HVS_WHITELIST='' bash scripts/firewall.sh apply  # вернуть публичный доступ
+```
+
+При первом обновлении со старых правил укажите список явно. Старая версия
+не сохраняла его в `firewall.state`. Адрес текущего SSH-клиента больше не
+получает доступ ко всем портам. Режим виден в `firewall.sh status` и поле
+`firewall_hysteria_whitelist_active` диагностики JSON.
 
 Записи scanner blocklist отбрасываются в `prerouting` до conntrack. Новые
 TCP-соединения на открытых портах принимаются только с SYN; для новых UDP-потоков
@@ -119,7 +135,8 @@ TCP-соединения на открытых портах принимаютс
 Подтверждение ограничено временем таймера с запасом 5 секунд. Скрипт проверяет,
 что таймер остановлен и правила остались на месте, прежде чем включить загрузку
 firewall при старте системы. Повторная загрузка заменяет таблицу одной транзакцией
-nftables: ошибка загрузки не удаляет действующие правила.
+nftables. При ошибке сохранения скрипт восстанавливает прежние правила,
+файлы и настройку автозапуска.
 
 Встроенный файл `lists/cyberok-skipa-v4.txt` содержит зафиксированный список
 IPv4/CIDR известных сканирующих узлов. Он основан на снимке
@@ -233,17 +250,20 @@ sudo bash scripts/firewall.sh status
 sudo bash scripts/firewall.sh scanners-hits
 sudo bash scripts/firewall.sh block 203.0.113.10
 sudo bash scripts/firewall.sh unblock 203.0.113.10
+sudo bash scripts/firewall.sh block 2001:db8:1::/64
+sudo bash scripts/firewall.sh unblock 2001:db8:1::/64
 sudo bash scripts/firewall.sh blocklist
 sudo bash scripts/firewall.sh delete
 ```
 
 Ручной список `/etc/hysteria-vps-setup/manual-blocklist.txt` хранится вне Git и
 сохраняется после `delete`. Команды `block`/`unblock` принимают один IPv4 или IPv6
-адрес (не подсеть), повторно применяют firewall с обычной проверкой SSH и
+адрес или подсеть CIDR. Они меняют только ручные блокировки, проверяют SSH и
 сохраняют результат для загрузки после reboot. Если подтверждение не получено,
 изменение ручного списка тоже отменяется. Ручная блокировка действует до
-правил whitelist; счётчики правил при применении сбрасываются. Эти адреса не
-смешиваются с журналом известных сканеров.
+правил whitelist и логирования сканеров. Счётчики при применении сбрасываются.
+Подсети нормализуются, например `192.0.2.7/24` сохраняется как `192.0.2.0/24`.
+`unblock` снимает именно указанную запись. Более широкая блокировка остаётся.
 
 Проверить правила без применения:
 
@@ -258,7 +278,7 @@ sudo HVS_DRY_RUN=1 SSH_PORT=2222 \
 | `SSH_PORT` | сохраненный порт или `22` | Разрешенный SSH-порт |
 | `HVS_TCP_PORTS` | `80,443` | Публичные TCP-порты |
 | `HVS_UDP_PORTS` | `443` | Публичные UDP-порты |
-| `HVS_WHITELIST` | пусто | IPv4, IPv6 или CIDR через запятую |
+| `HVS_WHITELIST` | пусто | IPv4, IPv6 или CIDR для `443/udp` |
 | `HVS_BLOCKLIST_FILE` | `lists/cyberok-skipa-v4.txt` | Локальный IPv4/CIDR blocklist |
 | `HVS_SCANNER_LOG_GLOBAL_RATE` | `30` | Общий лимит записей в минуту после burst |
 | `HVS_SCANNER_LOG_GLOBAL_BURST` | `50` | Общий burst записей |
@@ -333,6 +353,7 @@ sudo HVS_XANMOD_PACKAGE=linux-xanmod-lts-x64v3 bash scripts/xanmod.sh install
 | Переменная | Значение по умолчанию | Описание |
 | --- | --- | --- |
 | `HVS_XANMOD_BRANCH` | `lts` | `lts`, `main`, `edge` или `rt` |
+| `HVS_XANMOD_REPO_URL` | `https://deb.xanmod.org` | HTTPS-зеркало APT с проверкой ключа XanMod |
 | `HVS_XANMOD_PACKAGE` | пусто | Точное имя пакета вместо автоопределения |
 | `HVS_XANMOD_DKMS_TOOLS` | `0` | `1` для установки минимального DKMS toolchain |
 | `HVS_STATE_DIR` | `/var/lib/hysteria-vps-setup` | Директория состояния |

@@ -78,10 +78,12 @@ xanmod_active() {
   uname -r | grep -qi xanmod
 }
 
+firewall_whitelist_active() {
+  [[ "$FIREWALL_RULES" == *'comment "hysteria-whitelist"'* ]]
+}
+
 firewall_scanner_logging_active() {
-  have_cmd nft || return 2
-  nft list table inet "$FIREWALL_TABLE" 2>/dev/null \
-    | grep -F "$FIREWALL_SCANNER_LOG_TAG" >/dev/null
+  [[ "$FIREWALL_RULES" == *"$FIREWALL_SCANNER_LOG_TAG"* ]]
 }
 
 firewall_safety_active() {
@@ -313,13 +315,20 @@ check_firewall() {
   [[ "$JSON" == "0" ]] && echo "Firewall"
   expected="$(state_value firewall_enabled "$INSTALL_STATE")"
 
-  have_cmd nft && nft list table inet "$FIREWALL_TABLE" >/dev/null 2>&1 && firewall_active=1
+  [[ -n "$FIREWALL_RULES" ]] && firewall_active=1
   service_enabled "$FIREWALL_SERVICE" && firewall_enabled=1
 
   if ! have_cmd nft; then
     status_line WARN "nft command is missing; firewall table cannot be inspected"
   elif ((firewall_active)); then
     status_line OK "nft table inet $FIREWALL_TABLE is active"
+    if firewall_whitelist_active; then
+      status_line INFO "Hysteria UDP 443 accepts only whitelist sources. TCP ports have separate rules."
+    elif [[ "$FIREWALL_RULES" == *'saddr @whitelist_v4 accept'* ]]; then
+      status_line WARN "Legacy trusted-IP rules. Run firewall.sh apply with the desired HVS_WHITELIST."
+    else
+      status_line INFO "Hysteria UDP 443 source whitelist is disabled"
+    fi
     if nft list set inet "$FIREWALL_TABLE" "$FIREWALL_BLOCKLIST_SET" >/dev/null 2>&1; then
       status_line OK "scanner IPv4 blocklist is active"
     else
@@ -442,7 +451,8 @@ emit_json() {
   printf '"hysteria_running":%s,' "$(bool_command container_running hysteria)"
   printf '"udp_443_public":%s,' "$(bool_command port_has_non_loopback_listener udp 443)"
   printf '"tcp_443_public":%s,' "$(bool_command port_has_non_loopback_listener tcp 443)"
-  printf '"firewall_active":%s,' "$(bool_command nft list table inet "$FIREWALL_TABLE")"
+  printf '"firewall_active":%s,' "$(bool_command test -n "$FIREWALL_RULES")"
+  printf '"firewall_hysteria_whitelist_active":%s,' "$(bool_command firewall_whitelist_active)"
   printf '"firewall_blocklist_active":%s,' "$(bool_command nft list set inet "$FIREWALL_TABLE" "$FIREWALL_BLOCKLIST_SET")"
   printf '"firewall_scanner_logging_active":%s,' "$(bool_command firewall_scanner_logging_active)"
   printf '"firewall_boot_enabled":%s,' "$(bool_command service_enabled "$FIREWALL_SERVICE")"
@@ -469,6 +479,7 @@ check_docker
 check_config_validation
 check_ports
 check_dns
+FIREWALL_RULES="$(nft -s list table inet "$FIREWALL_TABLE" 2>/dev/null || true)"
 check_firewall
 check_network_tuning
 

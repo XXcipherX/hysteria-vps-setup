@@ -21,7 +21,8 @@ jobs:
             gettext-base iproute2 nftables python3-yaml shellcheck
 
       - name: Syntax
-        run: bash -n vps-setup.sh scripts/*.sh tests/*.sh
+        run: |
+          for file in vps-setup.sh scripts/*.sh tests/*.sh; do bash -n "$file"; done
 
       - name: ShellCheck
         run: shellcheck -x --severity=warning vps-setup.sh scripts/*.sh tests/*.sh

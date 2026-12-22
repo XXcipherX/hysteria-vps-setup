@@ -411,8 +411,7 @@ configure_firewall() {
     info "Detected listening SSH port: $SSH_PORT"
   fi
 
-  SSH_PORT="$SSH_PORT" HVS_TCP_PORTS="80,443" HVS_UDP_PORTS="443" \
-    bash "$SCRIPT_DIR/scripts/firewall.sh" apply
+  SSH_PORT="$SSH_PORT" bash "$SCRIPT_DIR/scripts/firewall.sh" apply
   ok "Firewall setup completed"
 }
 

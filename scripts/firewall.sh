@@ -405,13 +405,13 @@ fi)
         tcp dport $SSH_PORT ct state new limit rate 5/second log prefix "[hysteria-vps ssh-flood] " level warn
         tcp dport $SSH_PORT ct state new drop
 
-        tcp dport { $tcp_ports } tcp flags & (fin|syn|rst|ack) == syn ct state new meter svc4 { ip saddr timeout $SVC_TIMEOUT limit rate $SYN_RATE/second burst $SYN_BURST packets } accept
-        tcp dport { $tcp_ports } tcp flags & (fin|syn|rst|ack) == syn ct state new meter svc6 { ip6 saddr timeout $SVC_TIMEOUT limit rate $SYN_RATE/second burst $SYN_BURST packets } accept
+        tcp dport { $tcp_ports } tcp flags & (fin|syn|rst|ack) == syn ct state new meter svc4 { ip saddr . tcp dport timeout $SVC_TIMEOUT limit rate $SYN_RATE/second burst $SYN_BURST packets } accept
+        tcp dport { $tcp_ports } tcp flags & (fin|syn|rst|ack) == syn ct state new meter svc6 { ip6 saddr . tcp dport timeout $SVC_TIMEOUT limit rate $SYN_RATE/second burst $SYN_BURST packets } accept
         tcp dport { $tcp_ports } ct state new limit rate 5/second log prefix "[hysteria-vps synflood] " level info
         tcp dport { $tcp_ports } ct state new drop
 
-        udp dport { $udp_ports } ct state new meter udp4 { ip saddr timeout $SVC_TIMEOUT limit rate $UDP_RATE/second burst $UDP_BURST packets } accept
-        udp dport { $udp_ports } ct state new meter udp6 { ip6 saddr timeout $SVC_TIMEOUT limit rate $UDP_RATE/second burst $UDP_BURST packets } accept
+        udp dport { $udp_ports } ct state new meter udp4 { ip saddr . udp dport timeout $SVC_TIMEOUT limit rate $UDP_RATE/second burst $UDP_BURST packets } accept
+        udp dport { $udp_ports } ct state new meter udp6 { ip6 saddr . udp dport timeout $SVC_TIMEOUT limit rate $UDP_RATE/second burst $UDP_BURST packets } accept
         udp dport { $udp_ports } ct state new limit rate 5/second log prefix "[hysteria-vps udp-flood] " level info
         udp dport { $udp_ports } ct state new drop
         udp dport { $udp_ports } accept

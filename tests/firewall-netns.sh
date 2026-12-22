@@ -170,6 +170,11 @@ sleep 0.2
 ip netns exec "$CLIENT_NS" python3 - <<'PY'
 import socket
 
+# Saturate one service from this address before probing the other two.
+for offset in range(12):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("192.0.2.2", 42000 + offset))
+        sock.sendto(b"test", ("192.0.2.1", 443))
 for offset, port in enumerate((56000, 46000)):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("192.0.2.2", 41000 + offset))
@@ -180,6 +185,7 @@ wait "$UDP_EXTRA_PID"
 [[ "$(<"$UDP_EXTRA_RESULT")" == "46000 56000" ]] \
   || fail "WDTT or CSQTT UDP port is unreachable"
 
+sleep 2
 UDP_RESULT="$TMP_DIR/udp-count"
 ip netns exec "$SERVER_NS" python3 - "$UDP_RESULT" <<'PY' &
 import socket

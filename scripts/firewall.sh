@@ -670,7 +670,7 @@ EOF
 # Docker publishes csqtt25 via DNAT/FORWARD. Never expose its local panel
 # or WDTT's internal WireGuard socket in the host input chain.
 configure_stack_ports() {
-  local previous_web previous_peer previous_wdtt
+  local previous_web previous_peer previous_wdtt private_port
   # shellcheck source=scripts/stack-ports.sh
   source "$SCRIPT_DIR/stack-ports.sh"
   load_stack_ports "$SSH_PORT"
@@ -685,7 +685,9 @@ configure_stack_ports() {
     UDP_PORTS="$(remap_service_ports "$(saved_setting udp_ports "443,$previous_wdtt,$previous_peer")" \
       "$previous_wdtt" "$WDTT_PORT" "$previous_peer" "$CSQTT_PEER_PORT")"
   fi
-  [[ ",$TCP_PORTS," != *",$CSQTT25_WEB_PORT,"* ]] || die "CSQTT 2.5.0 panel must stay local"
+  for private_port in "$CSQTT25_WEB_PORT" "${PRIVATE_TCP_PORTS[@]}"; do
+    [[ ",$TCP_PORTS," != *",$private_port,"* ]] || die "TCP/$private_port must stay local"
+  done
   [[ ",$UDP_PORTS," != *",$CSQTT25_PEER_PORT,"* ]] || die "Published UDP port belongs to Docker"
   [[ ",$UDP_PORTS," != *",$WDTT_WG_PORT,"* ]] || die "WDTT WireGuard port must stay private"
 }

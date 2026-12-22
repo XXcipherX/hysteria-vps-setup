@@ -469,8 +469,13 @@ grep -Fq 'Scanner activity logging is not active; run firewall.sh apply first' \
   for port in 443 56000 56001 46000 0 65536 0443; do
     if CSQTT25_PEER_PORT="$port" load_stack_ports; then exit 1; fi
   done
-  for port in 80 443 46002 2222; do
+  for port in 80 443 46002 2222 46003 46004 8443 8081 8444; do
     if CSQTT25_WEB_PORT="$port" load_stack_ports 2222; then exit 1; fi
+  done
+  HVS_MTPROTO_DIR="$TMP_DIR"
+  printf '%s\n' '[censorship]' 'mask_port = 9443' '[web]' 'enabled = true' 'port = 9081' 'mask_backend = "127.0.0.1:9444"' > "$TMP_DIR/config.toml"
+  for port in 9443 9444 9081; do
+    if load_stack_ports "$port"; then exit 1; fi
   done
   if (HVS_TCP_PORTS=80,443,46012 TCP_PORTS=80,443,46012 configure_stack_ports); then exit 1; fi
 )

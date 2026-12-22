@@ -146,9 +146,9 @@ read_security_options() {
     SSH_USER=""
     export SSH_PORT SSH_USER
   else
-    read -r -e -p "Enter SSH port (default 22; TCP ports 80, 443, $CSQTT_WEB_PORT and $CSQTT25_WEB_PORT are reserved): " input_ssh_port
+    read -r -e -p "Enter SSH port (default 22; reserved TCP ports: 80 443 $CSQTT_WEB_PORT $CSQTT25_WEB_PORT ${PRIVATE_TCP_PORTS[*]}): " input_ssh_port
     input_ssh_port="${input_ssh_port:-22}"
-    while ! distinct_ports TCP 80 443 "$CSQTT_WEB_PORT" "$CSQTT25_WEB_PORT" "$input_ssh_port" \
+    while ! check_stack_tcp_ports "$input_ssh_port" \
       || { ssh_port_is_listening "$input_ssh_port" && ! sshd -T | grep -Fx "port $input_ssh_port" >/dev/null; }; do
       read -r -e -p "Invalid or reserved port. Enter again: " input_ssh_port
       input_ssh_port="${input_ssh_port:-22}"

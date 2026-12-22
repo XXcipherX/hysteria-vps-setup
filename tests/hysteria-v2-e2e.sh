@@ -38,10 +38,10 @@ docker compose version
 
 install -d -m 0700 "$E2E_DIR/hysteria/acme"
 
-export HYSTERIA_DOMAIN="localhost"
+export HYSTERIA_DOMAIN="${HVS_E2E_DOMAIN:-localhost}"
 export HYSTERIA_PASSWORD="hysteria-v2-e2e-password"
 export HYSTERIA_IMAGE
-export HYSTERIA_CERT_DIR="$E2E_DIR/hysteria/acme"
+export HYSTERIA_CERT_DIR="${HVS_E2E_CERT_DIR:-$E2E_DIR/hysteria/acme}"
 
 envsubst '${HYSTERIA_PASSWORD}' \
   < "$REPO_ROOT/templates_for_script/hysteria" > "$E2E_DIR/hysteria/config.yaml"
@@ -50,11 +50,13 @@ envsubst '${HYSTERIA_IMAGE} ${HYSTERIA_CERT_DIR}' \
 envsubst '${HYSTERIA_DOMAIN} ${HYSTERIA_PASSWORD}' \
   < "$REPO_ROOT/templates_for_script/client" > "$E2E_DIR/client.yaml"
 
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-  -subj '/CN=localhost' \
-  -addext 'subjectAltName=DNS:localhost' \
-  -keyout "$E2E_DIR/hysteria/acme/key.pem" \
-  -out "$E2E_DIR/hysteria/acme/cert.pem" >/dev/null 2>&1
+if [[ -z "${HVS_E2E_CERT_DIR:-}" ]]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+    -subj '/CN=localhost' \
+    -addext 'subjectAltName=DNS:localhost' \
+    -keyout "$E2E_DIR/hysteria/acme/key.pem" \
+    -out "$E2E_DIR/hysteria/acme/cert.pem" >/dev/null 2>&1
+fi
 
 (
   cd "$REPO_ROOT"
@@ -93,7 +95,7 @@ with open(client_path, encoding="utf-8") as stream:
     client = yaml.safe_load(stream)
 
 client["server"] = f"127.0.0.1:{port}"
-client["tls"]["insecure"] = True
+client["tls"]["ca"] = "/etc/hysteria/test-ca.pem"
 
 with open(client_path, "w", encoding="utf-8") as stream:
     yaml.safe_dump(client, stream, sort_keys=False)
@@ -125,6 +127,7 @@ fi
 SHARE_URI="$(
   docker run --rm \
     -v "$E2E_DIR/client.yaml:/etc/hysteria/client.yaml:ro" \
+    -v "$HYSTERIA_CERT_DIR/cert.pem:/etc/hysteria/test-ca.pem:ro" \
     "$HYSTERIA_IMAGE" share -c /etc/hysteria/client.yaml
 )"
 if [[ "$SHARE_URI" != hysteria2://* || "$SHARE_URI" == *[[:space:]]* ]]; then
@@ -134,6 +137,7 @@ fi
 
 docker run --rm --network host \
   -v "$E2E_DIR/client.yaml:/etc/hysteria/client.yaml:ro" \
+  -v "$HYSTERIA_CERT_DIR/cert.pem:/etc/hysteria/test-ca.pem:ro" \
   "$HYSTERIA_IMAGE" ping -c /etc/hysteria/client.yaml "127.0.0.1:$TARGET_PORT"
 
 docker exec hysteria hysteria version

@@ -474,6 +474,7 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/sbin/nft add table inet $TABLE_NAME
 ExecStart=/usr/sbin/nft -f $NFT_FILE
+ExecStartPost=/usr/sbin/iptables -w 10 -P FORWARD DROP
 
 [Install]
 WantedBy=multi-user.target
@@ -582,10 +583,10 @@ restore_rollback() {
 }
 
 install_dependencies() {
-  command -v nft >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && return 0
+  command -v nft >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && command -v iptables >/dev/null 2>&1 && return 0
 
   export DEBIAN_FRONTEND=noninteractive
-  apt-get install -y nftables iproute2
+  apt-get install -y nftables iproute2 iptables
 }
 
 new_apply_file() {
@@ -603,7 +604,10 @@ validation_table_name() {
 
 persist_firewall() {
   local apply_file="$1" preserve_rules="${2:-0}" backup_dir file enabled=0
-  local files=("$SERVICE_FILE" "$NFT_FILE" "$STATE_DIR/firewall.state")
+  local previous policy_file="$STATE_DIR/firewall.forward"
+  local files=("$SERVICE_FILE" "$NFT_FILE" "$STATE_DIR/firewall.state" "$policy_file")
+  previous="$(iptables -w 10 -S FORWARD | awk '$1 == "-P" && $2 == "FORWARD" {print $3}')" || return 1
+  [[ "$previous" == ACCEPT || "$previous" == DROP ]] || return 1
   if [[ "$preserve_rules" == 1 ]]; then files+=("$CONF_DIR/manual-blocklist.txt"); fi
   backup_dir="$(mktemp -d "$STATE_DIR/firewall.persist.XXXXXX")" || return 1
   for file in "${files[@]}"; do
@@ -611,11 +615,14 @@ persist_firewall() {
   done
   if systemctl is-enabled --quiet hysteria-vps-firewall.service; then enabled=1; fi
 
-  if write_service \
+  # Keep the original policy across re-applies. An active oneshot won't run again on enable.
+  if { [[ -f "$policy_file" ]] || printf '%s\n' "$previous" > "$policy_file"; } \
+    && write_service \
     && systemctl daemon-reload \
     && install -d -m 0755 "$CONF_DIR" \
     && install -m 0644 "$apply_file" "$NFT_FILE" \
     && systemctl enable --now hysteria-vps-firewall.service \
+    && iptables -w 10 -P FORWARD DROP \
     && { [[ "$preserve_rules" == 1 ]] || cat > "$STATE_DIR/firewall.state" <<EOF
 installed_at=$(date -Is)
 ssh_port=$SSH_PORT
@@ -654,6 +661,7 @@ EOF
     return 0
   fi
 
+  iptables -w 10 -P FORWARD "$previous" || warn "Could not restore IPv4 FORWARD policy"
   for file in "${files[@]}"; do
     if [[ -f "$backup_dir/${file##*/}" ]]; then
       cp -p -- "$backup_dir/${file##*/}" "$file" || warn "Could not restore $file"
@@ -827,6 +835,12 @@ delete_firewall() {
   rm -f "$SERVICE_FILE" "$NFT_FILE"
   systemctl daemon-reload >/dev/null 2>&1 || true
   delete_table_if_present
+  if [[ -f "$STATE_DIR/firewall.forward" ]]; then
+    if [[ "$(<"$STATE_DIR/firewall.forward")" == ACCEPT ]]; then
+      iptables -w 10 -P FORWARD ACCEPT || return 1
+    fi
+    rm -f "$STATE_DIR/firewall.forward"
+  fi
   rm -f "$STATE_DIR/firewall.state"
   rm -f "$STATE_DIR"/firewall.rollback.*.nft
   ok "Firewall removed"

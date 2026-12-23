@@ -74,7 +74,7 @@ check_stack() (
     --device /dev/net/tun --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW \
     -e CSQTT_WEB_USER=admin -e CSQTT_WEB_PASS="$(openssl rand -hex 24)" \
     -e CSQTT_FEC=safe -e CSQTT_SERVICE_MANAGER=docker \
-    ghcr.io/xxcipherx/csqtt-server@sha256:abb957e07ab7bec74d7a3d8186316c12487e52be251e3c2d0cfd70bbdec279a6 \
+    ghcr.io/xxcipherx/csqtt-server:2.1.9 \
     --config-dir /etc/csqtt --listen 0.0.0.0:46000 --web-port 46002
   # Use an ephemeral instance with the external installer's bridge and port bindings.
   container_id="$(docker run -d --name csqtt25 --restart unless-stopped --network bridge \
@@ -128,8 +128,17 @@ check_stack() (
     collect_whitelist
     collect_blocklist
     collect_manual_blocklist
-    generate_ruleset "$TMP_ROOT/host.nft"
-    nft -f "$TMP_ROOT/host.nft"
+    # Simulate boot with forwarding already enabled before Docker.
+    [[ "$(sysctl -n net.ipv4.ip_forward)" == 1 && ! -e "$SERVICE_FILE" ]]
+    install -d -m 0700 "$STATE_DIR"
+    generate_ruleset "$TMP_ROOT/host.nft" "$TABLE_NAME" 1
+    iptables -w 10 -P FORWARD ACCEPT
+    persist_firewall "$TMP_ROOT/host.nft"
+    iptables -S FORWARD | grep -Fx -- '-P FORWARD DROP'
+    persist_firewall "$TMP_ROOT/host.nft"
+    iptables -w 10 -P FORWARD ACCEPT
+    systemctl restart hysteria-vps-firewall.service
+    iptables -S FORWARD | grep -Fx -- '-P FORWARD DROP'
   )
   ip netns add hvs-peer
   ip link add hvs-host type veth peer name hvs-client netns hvs-peer
@@ -177,9 +186,10 @@ PY
   nft list chain inet hysteria_vps_filter published_udp >/dev/null
   docker restart csqtt25 csqtt wdtt
   systemctl restart mtproto-synfix
-  nft delete table inet hysteria_vps_filter
-  nft -f "$TMP_ROOT/host.nft"
+  systemctl restart hysteria-vps-firewall.service
   exercise_stack
+  HVS_STATE_DIR="$TMP_ROOT/state" HVS_CONF_DIR="$TMP_ROOT/conf" bash "$ROOT/scripts/firewall.sh" delete
+  iptables -S FORWARD | grep -Fx -- '-P FORWARD ACCEPT'
   pass "five services share the host and survive restart"
 )
 

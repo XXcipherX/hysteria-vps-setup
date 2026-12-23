@@ -410,6 +410,11 @@ check_firewall() {
     status_line WARN "nft command is missing; firewall table cannot be inspected"
   elif ((firewall_active)); then
     status_line OK "nft table inet $FIREWALL_TABLE is active"
+    if iptables -w 10 -S FORWARD 2>/dev/null | grep -Fx -- '-P FORWARD DROP' >/dev/null; then
+      status_line OK "IPv4 FORWARD policy is DROP"
+    else
+      status_line WARN "IPv4 FORWARD policy is not DROP or could not be read"
+    fi
     if firewall_whitelist_active; then
       status_line INFO "Hysteria UDP 443 accepts only whitelist sources. TCP ports have separate rules."
     elif [[ "$FIREWALL_RULES" == *'saddr @whitelist_v4 accept'* ]]; then

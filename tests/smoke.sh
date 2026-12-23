@@ -351,12 +351,17 @@ grep -Fq 'Scanner activity logging is not active; run firewall.sh apply first' \
   SERVICE_FILE="$TMP_DIR/service"
   echo old > "$SERVICE_FILE"
   echo old > "$STATE_DIR/firewall.state"
+  iptables() {
+    if [[ "$3" == -S ]]; then echo '-P FORWARD ACCEPT'; else echo "$5" > "$TMP_DIR/policy"; fi
+  }
   systemctl() { [[ "$1" != enable ]]; }
   if persist_firewall "$TMP_DIR/firewall.nft"; then exit 1; fi
+  [[ "$(<"$TMP_DIR/policy")" == ACCEPT && ! -e "$STATE_DIR/firewall.forward" ]]
   cmp "$NFT_FILE" "$TMP_DIR/custom-unblock.nft"
   [[ "$(<"$SERVICE_FILE")" == old && "$(<"$STATE_DIR/firewall.state")" == old ]]
   systemctl() { :; }
   persist_firewall "$TMP_DIR/custom-unblock.nft"
+  [[ "$(<"$TMP_DIR/policy")" == DROP && "$(<"$STATE_DIR/firewall.forward")" == ACCEPT ]]
   HVS_STATE_DIR="$STATE_DIR" bash -c '
     source scripts/firewall.sh
     [[ "$UDP_PORTS" == 443,8443 && "$UDP_RATE" == 19 && "$SYN_RATE" == 17 ]]
